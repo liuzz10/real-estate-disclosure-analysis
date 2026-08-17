@@ -1,0 +1,1062 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hatch-home.local/schemas/property_evidence.schema.json",
+  "title": "Hatch Home Property Evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "property",
+    "documents",
+    "evidence_records",
+    "evidence_relationships",
+    "repair_events",
+    "quoted_amounts",
+    "source_differences",
+    "missing_information",
+    "hoa",
+    "system_components",
+    "extraction_metadata"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.1"
+    },
+    "property": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "apn",
+        "property_type",
+        "year_built",
+        "living_area",
+        "lot_size",
+        "bedrooms",
+        "bathrooms",
+        "stories",
+        "garage",
+        "hoa_status",
+        "zoning",
+        "title_vesting"
+      ],
+      "properties": {
+        "address": { "$ref": "#/$defs/property_value" },
+        "apn": { "$ref": "#/$defs/property_value" },
+        "property_type": { "$ref": "#/$defs/property_value" },
+        "year_built": { "$ref": "#/$defs/property_value" },
+        "living_area": { "$ref": "#/$defs/property_value" },
+        "lot_size": { "$ref": "#/$defs/property_value" },
+        "bedrooms": { "$ref": "#/$defs/property_value" },
+        "bathrooms": { "$ref": "#/$defs/property_value" },
+        "stories": { "$ref": "#/$defs/property_value" },
+        "garage": { "$ref": "#/$defs/property_value" },
+        "hoa_status": { "$ref": "#/$defs/property_value" },
+        "zoning": { "$ref": "#/$defs/property_value" },
+        "title_vesting": { "$ref": "#/$defs/property_value" }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/document" }
+    },
+    "evidence_records": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/evidence_record" }
+    },
+    "evidence_relationships": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/evidence_relationship" }
+    },
+    "repair_events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/repair_event" }
+    },
+    "quoted_amounts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/quoted_amount" }
+    },
+    "source_differences": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/source_difference" }
+    },
+    "missing_information": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/missing_information" }
+    },
+    "hoa": { "$ref": "#/$defs/hoa" },
+    "system_components": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/system_component" }
+    },
+    "extraction_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generated_at",
+        "files_reviewed",
+        "documents_with_ocr",
+        "records_extracted",
+        "warnings"
+      ],
+      "properties": {
+        "generated_at": { "type": "string", "minLength": 1 },
+        "files_reviewed": { "type": "integer", "minimum": 0 },
+        "documents_with_ocr": { "type": "integer", "minimum": 0 },
+        "records_extracted": { "type": "integer", "minimum": 0 },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "none_string": {
+      "const": "none"
+    },
+    "date_or_none": {
+      "oneOf": [
+        { "const": "none" },
+        { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+      ]
+    },
+    "string_or_none": {
+      "anyOf": [
+        { "const": "none" },
+        { "type": "string", "minLength": 1 }
+      ]
+    },
+    "number_or_none": {
+      "oneOf": [
+        { "const": "none" },
+        { "type": "number" }
+      ]
+    },
+    "money_or_none": {
+      "anyOf": [
+        { "const": "none" },
+        { "type": "number" },
+        { "type": "string", "minLength": 1 }
+      ]
+    },
+    "property_value": {
+      "anyOf": [
+        { "const": "none" },
+        { "type": "string", "minLength": 1 },
+        { "type": "number" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "sources", "notes"],
+            "properties": {
+              "value": {
+                "oneOf": [
+                  { "type": "string", "minLength": 1 },
+                  { "type": "number" },
+                  { "type": "boolean" }
+                ]
+              },
+              "sources": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/source_ref" }
+              },
+              "notes": { "type": "string" }
+            }
+          }
+        }
+      ]
+    },
+    "document_id": {
+      "type": "string",
+      "pattern": "^DOC-\\d{3,}$"
+    },
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^EV-\\d{3,}$"
+    },
+    "amount_id": {
+      "type": "string",
+      "pattern": "^AMT-\\d{3,}$"
+    },
+    "source_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document_id", "file_name", "page"],
+      "properties": {
+        "document_id": { "$ref": "#/$defs/document_id" },
+        "file_name": { "type": "string", "minLength": 1 },
+        "page": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "const": "none" }
+          ]
+        }
+      }
+    },
+    "category": {
+      "enum": [
+        "property_identity",
+        "structure",
+        "foundation",
+        "roof_attic",
+        "exterior",
+        "site",
+        "grading_drainage",
+        "water_moisture",
+        "plumbing",
+        "sewer_septic",
+        "electrical",
+        "hvac",
+        "water_heater",
+        "windows_doors",
+        "interior",
+        "appliances",
+        "fireplace_chimney",
+        "pool_spa",
+        "wdo_pest",
+        "environmental",
+        "lead",
+        "asbestos",
+        "mold",
+        "natural_hazards",
+        "seismic",
+        "fire_wildfire",
+        "solar",
+        "utilities",
+        "permits_renovations",
+        "code_violations",
+        "safety_compliance",
+        "accessory_structures",
+        "adu",
+        "boundaries_encroachments",
+        "easements",
+        "title",
+        "liens_encumbrances",
+        "taxes_assessments",
+        "hoa",
+        "insurance",
+        "occupancy_tenancy",
+        "legal_disputes",
+        "neighborhood_nuisances",
+        "mls_property_marketing",
+        "other"
+      ]
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "file_name",
+        "document_type",
+        "title",
+        "document_date",
+        "inspection_date",
+        "signature_date",
+        "source_organization",
+        "author",
+        "page_count",
+        "property_specificity",
+        "ocr_required",
+        "document_quality",
+        "completeness"
+      ],
+      "properties": {
+        "document_id": { "$ref": "#/$defs/document_id" },
+        "file_name": { "type": "string", "minLength": 1 },
+        "document_type": {
+          "enum": [
+            "tds",
+            "spq",
+            "avid",
+            "home_inspection",
+            "pest_wdo",
+            "wdo_repair_authorization",
+            "roof_inspection",
+            "foundation_inspection",
+            "sewer_inspection",
+            "plumbing_inspection",
+            "electrical_inspection",
+            "hvac_inspection",
+            "solar",
+            "preliminary_title",
+            "nhd",
+            "hoa",
+            "hoa_budget",
+            "hoa_reserve_study",
+            "hoa_minutes",
+            "hoa_insurance",
+            "hoa_litigation",
+            "ccrs",
+            "property_detail",
+            "permit",
+            "repair_invoice",
+            "contractor_report",
+            "seller_amendment",
+            "mls",
+            "insurance",
+            "insurance_claim",
+            "local_state_advisory",
+            "transaction_document",
+            "duplicate",
+            "other",
+            "unclear"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1 },
+        "document_date": { "$ref": "#/$defs/date_or_none" },
+        "inspection_date": { "$ref": "#/$defs/date_or_none" },
+        "signature_date": { "$ref": "#/$defs/date_or_none" },
+        "source_organization": { "type": "string", "minLength": 1 },
+        "author": { "type": "string", "minLength": 1 },
+        "page_count": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "const": "none" }
+          ]
+        },
+        "property_specificity": {
+          "enum": [
+            "property_specific",
+            "transaction_specific",
+            "standard_advisory",
+            "duplicate",
+            "unclear"
+          ]
+        },
+        "ocr_required": { "type": "boolean" },
+        "document_quality": {
+          "enum": ["good", "partial", "poor"]
+        },
+        "completeness": {
+          "enum": ["complete", "appears_complete", "incomplete", "unclear"]
+        }
+      }
+    },
+    "classification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scheme", "value"],
+      "properties": {
+        "scheme": {
+          "enum": [
+            "inspection_priority",
+            "wdo_section",
+            "condition_label",
+            "source_severity",
+            "source_status",
+            "other"
+          ]
+        },
+        "value": { "type": "string", "minLength": 1 }
+      }
+    },
+    "evidence_dates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reported_event_date",
+        "inspection_date",
+        "document_date",
+        "repair_date",
+        "permit_application_date",
+        "permit_issue_date",
+        "completion_date",
+        "signature_date"
+      ],
+      "properties": {
+        "reported_event_date": { "$ref": "#/$defs/date_or_none" },
+        "inspection_date": { "$ref": "#/$defs/date_or_none" },
+        "document_date": { "$ref": "#/$defs/date_or_none" },
+        "repair_date": { "$ref": "#/$defs/date_or_none" },
+        "permit_application_date": { "$ref": "#/$defs/date_or_none" },
+        "permit_issue_date": { "$ref": "#/$defs/date_or_none" },
+        "completion_date": { "$ref": "#/$defs/date_or_none" },
+        "signature_date": { "$ref": "#/$defs/date_or_none" }
+      }
+    },
+    "evidence_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_id",
+        "category",
+        "subcategory",
+        "related_topics",
+        "location",
+        "component",
+        "statement_type",
+        "normalized_fact",
+        "raw_source_text",
+        "reported_by",
+        "claim_response",
+        "claim_certainty",
+        "source_classifications",
+        "item_number",
+        "inspection_status",
+        "recommendation",
+        "specialist_recommended",
+        "further_inspection_recommended",
+        "permit_number",
+        "permit_status",
+        "permit_scope",
+        "permit_application_date",
+        "permit_issue_date",
+        "permit_final_date",
+        "dates",
+        "event_date",
+        "observation_date",
+        "value",
+        "unit",
+        "amount",
+        "currency",
+        "sources",
+        "extraction_confidence",
+        "notes"
+      ],
+      "properties": {
+        "evidence_id": { "$ref": "#/$defs/evidence_id" },
+        "category": { "$ref": "#/$defs/category" },
+        "subcategory": { "type": "string", "minLength": 1 },
+        "related_topics": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "location": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "component": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "statement_type": {
+          "enum": [
+            "seller_report",
+            "inspector_observation",
+            "specialist_observation",
+            "agent_observation",
+            "professional_opinion",
+            "recommendation",
+            "quoted_amount",
+            "hoa_record",
+            "title_record",
+            "public_record",
+            "permit_record",
+            "contract_term",
+            "mls_statement",
+            "nhd_record",
+            "other"
+          ]
+        },
+        "normalized_fact": { "type": "string", "minLength": 1 },
+        "raw_source_text": { "type": "string", "minLength": 1 },
+        "reported_by": { "type": "string", "minLength": 1 },
+        "claim_response": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown",
+            "dont_know",
+            "not_applicable",
+            "not_answered",
+            "stated",
+            "none"
+          ]
+        },
+        "claim_certainty": {
+          "enum": ["confirmed", "probable", "possible", "uncertain", "unknown", "none"]
+        },
+        "source_classifications": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/classification" }
+        },
+        "item_number": { "$ref": "#/$defs/string_or_none" },
+        "inspection_status": {
+          "enum": [
+            "inspected",
+            "partially_inspected",
+            "not_inspected",
+            "not_tested",
+            "inaccessible",
+            "not_applicable",
+            "unknown",
+            "none"
+          ]
+        },
+        "recommendation": { "$ref": "#/$defs/string_or_none" },
+        "specialist_recommended": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "const": "none" }
+          ]
+        },
+        "further_inspection_recommended": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "const": "none" }
+          ]
+        },
+        "permit_number": { "$ref": "#/$defs/string_or_none" },
+        "permit_status": {
+          "enum": [
+            "applied",
+            "issued",
+            "revision_issued",
+            "inspection_pending",
+            "inspection_passed",
+            "inspection_failed",
+            "finaled",
+            "expired",
+            "cancelled",
+            "unknown",
+            "none"
+          ]
+        },
+        "permit_scope": { "$ref": "#/$defs/string_or_none" },
+        "permit_application_date": { "$ref": "#/$defs/date_or_none" },
+        "permit_issue_date": { "$ref": "#/$defs/date_or_none" },
+        "permit_final_date": { "$ref": "#/$defs/date_or_none" },
+        "dates": { "$ref": "#/$defs/evidence_dates" },
+        "event_date": { "$ref": "#/$defs/date_or_none" },
+        "observation_date": { "$ref": "#/$defs/date_or_none" },
+        "value": {
+          "anyOf": [
+            { "const": "none" },
+            { "type": "string", "minLength": 1 },
+            { "type": "number" },
+            { "type": "boolean" }
+          ]
+        },
+        "unit": { "type": "string", "minLength": 1 },
+        "amount": {
+          "oneOf": [
+            { "const": "none" },
+            { "type": "number" }
+          ]
+        },
+        "currency": { "type": "string", "minLength": 1 },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/source_ref" }
+        },
+        "extraction_confidence": {
+          "enum": ["high", "medium", "low"]
+        },
+        "notes": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "minLength": 1 },
+        "verification_status": { "type": "string", "minLength": 1 }
+      }
+    },
+    "evidence_relationship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "relationship_id",
+        "relationship_type",
+        "from_evidence_id",
+        "to_evidence_id",
+        "relationship_basis",
+        "notes"
+      ],
+      "properties": {
+        "relationship_id": {
+          "type": "string",
+          "pattern": "^REL-\\d{3,}$"
+        },
+        "relationship_type": {
+          "enum": [
+            "supports",
+            "references",
+            "same_report_item",
+            "estimate_for",
+            "repair_for",
+            "authorization_for",
+            "completion_for",
+            "permit_for",
+            "warranty_for",
+            "supersedes",
+            "related_to",
+            "possible_same_event"
+          ]
+        },
+        "from_evidence_id": { "$ref": "#/$defs/evidence_id" },
+        "to_evidence_id": { "$ref": "#/$defs/evidence_id" },
+        "relationship_basis": {
+          "enum": [
+            "explicit",
+            "document_cross_reference",
+            "same_item_number",
+            "inferred_possible",
+            "none"
+          ]
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "repair_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repair_id",
+        "description",
+        "event_date",
+        "location",
+        "component",
+        "contractor",
+        "permit_number",
+        "permit_status",
+        "quoted_cost",
+        "contracted_cost",
+        "paid_cost",
+        "completion_status",
+        "warranty",
+        "related_evidence_ids",
+        "related_amount_ids",
+        "sources",
+        "relationship_confidence",
+        "notes"
+      ],
+      "properties": {
+        "repair_id": {
+          "type": "string",
+          "pattern": "^REP-\\d{3,}$"
+        },
+        "description": { "$ref": "#/$defs/string_or_none" },
+        "event_date": { "$ref": "#/$defs/date_or_none" },
+        "location": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "component": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "contractor": { "$ref": "#/$defs/string_or_none" },
+        "permit_number": { "$ref": "#/$defs/string_or_none" },
+        "permit_status": {
+          "enum": [
+            "applied",
+            "issued",
+            "revision_issued",
+            "inspection_pending",
+            "inspection_passed",
+            "inspection_failed",
+            "finaled",
+            "expired",
+            "cancelled",
+            "unknown",
+            "none"
+          ]
+        },
+        "quoted_cost": { "$ref": "#/$defs/money_or_none" },
+        "contracted_cost": { "$ref": "#/$defs/money_or_none" },
+        "paid_cost": { "$ref": "#/$defs/money_or_none" },
+        "completion_status": {
+          "enum": [
+            "proposed",
+            "recommended",
+            "quoted",
+            "authorized",
+            "contracted",
+            "reported_completed",
+            "completion_documented",
+            "partially_completed",
+            "not_completed",
+            "unknown",
+            "none"
+          ]
+        },
+        "warranty": { "$ref": "#/$defs/string_or_none" },
+        "related_evidence_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidence_id" }
+        },
+        "related_amount_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/amount_id" }
+        },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/source_ref" }
+        },
+        "relationship_confidence": {
+          "enum": [
+            "explicit",
+            "document_cross_reference",
+            "same_item_number",
+            "inferred_possible",
+            "unknown",
+            "none"
+          ]
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "quoted_amount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "amount_id",
+        "category",
+        "description",
+        "amount",
+        "currency",
+        "amount_type",
+        "financial_status",
+        "parent_amount_id",
+        "included_in_parent",
+        "scope_relationship",
+        "sources",
+        "notes"
+      ],
+      "properties": {
+        "amount_id": { "$ref": "#/$defs/amount_id" },
+        "category": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 1 },
+        "amount_type": {
+          "enum": [
+            "quoted_amount",
+            "contract_term",
+            "hoa_record",
+            "title_record",
+            "public_record",
+            "permit_record",
+            "mls_statement",
+            "other"
+          ]
+        },
+        "financial_status": {
+          "enum": [
+            "quoted",
+            "estimated",
+            "authorized",
+            "contracted",
+            "invoiced",
+            "paid",
+            "credit",
+            "allowance",
+            "historical_cost",
+            "contract_term",
+            "tax",
+            "assessment",
+            "unknown",
+            "none"
+          ]
+        },
+        "parent_amount_id": {
+          "oneOf": [
+            { "const": "none" },
+            { "$ref": "#/$defs/amount_id" }
+          ]
+        },
+        "included_in_parent": { "type": "boolean" },
+        "scope_relationship": {
+          "enum": [
+            "standalone",
+            "total",
+            "subtotal",
+            "line_item_of_total",
+            "alternate_option",
+            "unknown"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/source_ref" }
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "source_difference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "difference_id",
+        "topic",
+        "evidence_ids",
+        "difference_type",
+        "summary",
+        "temporal_context",
+        "difference_basis",
+        "resolution"
+      ],
+      "properties": {
+        "difference_id": {
+          "type": "string",
+          "pattern": "^DIFF-\\d{3,}$"
+        },
+        "topic": { "type": "string", "minLength": 1 },
+        "evidence_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/evidence_id" }
+        },
+        "difference_type": {
+          "enum": [
+            "inconsistent_values",
+            "different_statements",
+            "source_discrepancy",
+            "date_difference",
+            "seller_vs_professional",
+            "historical_vs_current",
+            "missing_confirmation",
+            "unclear",
+            "unknown"
+          ]
+        },
+        "summary": { "type": "string", "minLength": 1 },
+        "temporal_context": { "$ref": "#/$defs/string_or_none" },
+        "difference_basis": { "$ref": "#/$defs/string_or_none" },
+        "resolution": { "const": "none" }
+      }
+    },
+    "missing_information": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "missing_id",
+        "category",
+        "missing_type",
+        "description",
+        "expectation_basis",
+        "referenced_by",
+        "notes"
+      ],
+      "properties": {
+        "missing_id": {
+          "type": "string",
+          "pattern": "^MISS-\\d{3,}$"
+        },
+        "category": { "type": "string", "minLength": 1 },
+        "missing_type": {
+          "enum": [
+            "referenced_document",
+            "referenced_attachment",
+            "expected_followup_report",
+            "completion_document",
+            "clearance_document",
+            "permit_record",
+            "final_inspection",
+            "payoff_document",
+            "warranty_document",
+            "missing_page",
+            "missing_signature",
+            "unreadable_document",
+            "unresolved_external_link",
+            "incomplete_document",
+            "other",
+            "none"
+          ]
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "expectation_basis": { "$ref": "#/$defs/string_or_none" },
+        "referenced_by": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/document_id" }
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "summary_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "value", "related_evidence_ids", "sources", "notes"],
+      "properties": {
+        "description": { "$ref": "#/$defs/string_or_none" },
+        "value": {
+          "anyOf": [
+            { "const": "none" },
+            { "type": "string", "minLength": 1 },
+            { "type": "number" },
+            { "type": "boolean" }
+          ]
+        },
+        "related_evidence_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidence_id" }
+        },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/source_ref" }
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "hoa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "applicable",
+        "hoa_name",
+        "management_company",
+        "dues",
+        "special_assessments",
+        "pending_assessments",
+        "reserve_study",
+        "budget_records",
+        "master_insurance",
+        "litigation",
+        "meeting_minutes",
+        "capital_projects",
+        "maintenance_responsibilities",
+        "restrictions",
+        "sources"
+      ],
+      "properties": {
+        "applicable": {
+          "enum": ["yes", "no", "unknown", "none"]
+        },
+        "hoa_name": { "$ref": "#/$defs/string_or_none" },
+        "management_company": { "$ref": "#/$defs/string_or_none" },
+        "dues": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["amount", "frequency"],
+          "properties": {
+            "amount": { "$ref": "#/$defs/number_or_none" },
+            "frequency": { "$ref": "#/$defs/string_or_none" }
+          }
+        },
+        "special_assessments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "pending_assessments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "reserve_study": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date", "reserve_balance", "percent_funded"],
+          "properties": {
+            "date": { "$ref": "#/$defs/date_or_none" },
+            "reserve_balance": { "$ref": "#/$defs/money_or_none" },
+            "percent_funded": {
+              "anyOf": [
+                { "const": "none" },
+                { "type": "number" },
+                { "type": "string", "minLength": 1 }
+              ]
+            }
+          }
+        },
+        "budget_records": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "master_insurance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["carrier", "policy_type", "deductible", "expiration_date"],
+          "properties": {
+            "carrier": { "$ref": "#/$defs/string_or_none" },
+            "policy_type": { "$ref": "#/$defs/string_or_none" },
+            "deductible": { "$ref": "#/$defs/money_or_none" },
+            "expiration_date": { "$ref": "#/$defs/date_or_none" }
+          }
+        },
+        "litigation": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "meeting_minutes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "capital_projects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "maintenance_responsibilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/summary_item" }
+        },
+        "restrictions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rental", "pet", "parking", "architectural", "other"],
+          "properties": {
+            "rental": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/summary_item" }
+            },
+            "pet": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/summary_item" }
+            },
+            "parking": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/summary_item" }
+            },
+            "architectural": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/summary_item" }
+            },
+            "other": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/summary_item" }
+            }
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/source_ref" }
+        }
+      }
+    },
+    "system_component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component_id",
+        "category",
+        "component",
+        "location",
+        "manufacturer",
+        "model",
+        "serial_number",
+        "fuel_type",
+        "age",
+        "installation_date",
+        "related_evidence_ids",
+        "sources"
+      ],
+      "properties": {
+        "component_id": {
+          "type": "string",
+          "pattern": "^CMP-\\d{3,}$"
+        },
+        "category": { "$ref": "#/$defs/category" },
+        "component": { "type": "string", "minLength": 1 },
+        "location": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "manufacturer": { "$ref": "#/$defs/string_or_none" },
+        "model": { "$ref": "#/$defs/string_or_none" },
+        "serial_number": { "$ref": "#/$defs/string_or_none" },
+        "fuel_type": { "$ref": "#/$defs/string_or_none" },
+        "age": { "$ref": "#/$defs/string_or_none" },
+        "installation_date": { "$ref": "#/$defs/date_or_none" },
+        "related_evidence_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidence_id" }
+        },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/source_ref" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Validate Hatch Home Layer 1 property evidence JSON."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+
+REQUIRED_TOP_LEVEL = {
+    "schema_version",
+    "property",
+    "documents",
+    "evidence_records",
+    "evidence_relationships",
+    "repair_events",
+    "quoted_amounts",
+    "source_differences",
+    "missing_information",
+    "hoa",
+    "system_components",
+    "extraction_metadata",
+}
+
+ARRAY_FIELDS_BY_COLLECTION = {
+    "evidence": ["related_topics", "location", "component", "source_classifications", "sources"],
+    "repair_event": ["location", "component", "related_evidence_ids", "related_amount_ids", "sources"],
+    "system_component": ["location", "related_evidence_ids", "sources"],
+}
+
+NON_SUBJECT_SUBCATEGORY_VALUES = {
+    "seller_disclosure",
+    "seller_disclosures",
+    "inspection_report",
+    "wdo_report",
+    "pest_history_disclosure",
+    "section_i",
+    "section_ii",
+    "section_1",
+    "section_2",
+    "further_inspection",
+    "repair_authorization",
+    "work_authorization",
+    "completion",
+    "clearance",
+    "invoice",
+    "estimate",
+    "quote",
+}
+
+
+def load_json(path: Path) -> Any:
+    with path.open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def find_nulls(value: Any, path: str = "$") -> list[str]:
+    if value is None:
+        return [path]
+    if isinstance(value, dict):
+        found: list[str] = []
+        for key, child in value.items():
+            found.extend(find_nulls(child, f"{path}.{key}"))
+        return found
+    if isinstance(value, list):
+        found = []
+        for index, child in enumerate(value):
+            found.extend(find_nulls(child, f"{path}[{index}]"))
+        return found
+    return []
+
+
+def duplicate_ids(records: list[dict[str, Any]], key: str) -> list[str]:
+    seen: set[str] = set()
+    dupes: list[str] = []
+    for record in records:
+        value = record.get(key)
+        if not isinstance(value, str):
+            continue
+        if value in seen:
+            dupes.append(value)
+        seen.add(value)
+    return sorted(set(dupes))
+
+
+def ids_from(records: list[Any], key: str) -> set[str]:
+    return {
+        record.get(key)
+        for record in records
+        if isinstance(record, dict) and isinstance(record.get(key), str)
+    }
+
+
+def validate_with_jsonschema(data: Any, schema_path: Path) -> list[str]:
+    try:
+        from jsonschema import Draft202012Validator
+    except Exception:
+        return [f"jsonschema package not installed; skipped schema validation against {schema_path}"]
+
+    schema = load_json(schema_path)
+    validator = Draft202012Validator(schema)
+    errors = []
+    for error in sorted(validator.iter_errors(data), key=lambda item: list(item.path)):
+        location = "$" + "".join(f"[{part!r}]" if isinstance(part, int) else f".{part}" for part in error.path)
+        errors.append(f"{location}: {error.message}")
+    return errors
+
+
+def validate_id_collection(
+    errors: list[str],
+    collection_name: str,
+    records: list[Any],
+    key: str,
+    pattern: str,
+) -> None:
+    dict_records = [record for record in records if isinstance(record, dict)]
+    for dupe in duplicate_ids(dict_records, key):
+        errors.append(f"{collection_name}: duplicate {key} {dupe}")
+    for record in records:
+        value = record.get(key) if isinstance(record, dict) else None
+        if not isinstance(value, str) or not re.match(pattern, value):
+            errors.append(f"{collection_name}: invalid {key} {value!r}")
+
+
+def validate_array_fields(
+    errors: list[str],
+    collection_label: str,
+    record_id: str,
+    record: dict[str, Any],
+    fields: list[str],
+) -> None:
+    for field in fields:
+        value = record.get(field)
+        if not isinstance(value, list):
+            errors.append(f"{collection_label} {record_id}: {field} must be an array")
+
+
+def validate_sources(
+    errors: list[str],
+    doc_ids: set[str],
+    container_name: str,
+    record_id: str,
+    sources: Any,
+) -> None:
+    if not isinstance(sources, list):
+        errors.append(f"{container_name} {record_id}: sources must be a list")
+        return
+    for source in sources:
+        if not isinstance(source, dict):
+            errors.append(f"{container_name} {record_id}: source must be an object")
+            continue
+        document_id = source.get("document_id")
+        if document_id not in doc_ids:
+            errors.append(f"{container_name} {record_id}: unknown source document_id {document_id!r}")
+
+
+def validate_hoa_sources(
+    errors: list[str],
+    doc_ids: set[str],
+    evidence_ids: set[str],
+    hoa: Any,
+) -> None:
+    if not isinstance(hoa, dict):
+        return
+    validate_sources(errors, doc_ids, "hoa", "top-level", hoa.get("sources", []))
+
+    def check_summary_items(items: Any, path: str) -> None:
+        if not isinstance(items, list):
+            errors.append(f"{path}: must be an array")
+            return
+        for index, item in enumerate(items):
+            item_path = f"{path}[{index}]"
+            if not isinstance(item, dict):
+                errors.append(f"{item_path}: must be an object")
+                continue
+            validate_sources(errors, doc_ids, item_path, "sources", item.get("sources", []))
+            related_ids = item.get("related_evidence_ids", [])
+            if not isinstance(related_ids, list):
+                errors.append(f"{item_path}: related_evidence_ids must be an array")
+                continue
+            for evidence_id in related_ids:
+                if evidence_id not in evidence_ids:
+                    errors.append(f"{item_path}: unknown related_evidence_id {evidence_id!r}")
+
+    for key in [
+        "special_assessments",
+        "pending_assessments",
+        "budget_records",
+        "litigation",
+        "meeting_minutes",
+        "capital_projects",
+        "maintenance_responsibilities",
+    ]:
+        check_summary_items(hoa.get(key, []), f"hoa.{key}")
+
+    restrictions = hoa.get("restrictions", {})
+    if isinstance(restrictions, dict):
+        for key in ["rental", "pet", "parking", "architectural", "other"]:
+            check_summary_items(restrictions.get(key, []), f"hoa.restrictions.{key}")
+
+
+def validate_references(data: dict[str, Any]) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    documents = data.get("documents", [])
+    evidence_records = data.get("evidence_records", [])
+    evidence_relationships = data.get("evidence_relationships", [])
+    repair_events = data.get("repair_events", [])
+    quoted_amounts = data.get("quoted_amounts", [])
+    source_differences = data.get("source_differences", [])
+    missing_information = data.get("missing_information", [])
+    system_components = data.get("system_components", [])
+
+    for collection_name, records, key, pattern in [
+        ("documents", documents, "document_id", r"^DOC-\d{3,}$"),
+        ("evidence_records", evidence_records, "evidence_id", r"^EV-\d{3,}$"),
+        ("evidence_relationships", evidence_relationships, "relationship_id", r"^REL-\d{3,}$"),
+        ("repair_events", repair_events, "repair_id", r"^REP-\d{3,}$"),
+        ("quoted_amounts", quoted_amounts, "amount_id", r"^AMT-\d{3,}$"),
+        ("source_differences", source_differences, "difference_id", r"^DIFF-\d{3,}$"),
+        ("missing_information", missing_information, "missing_id", r"^MISS-\d{3,}$"),
+        ("system_components", system_components, "component_id", r"^CMP-\d{3,}$"),
+    ]:
+        if isinstance(records, list):
+            validate_id_collection(errors, collection_name, records, key, pattern)
+
+    doc_ids = ids_from(documents, "document_id")
+    evidence_ids = ids_from(evidence_records, "evidence_id")
+    amount_ids = ids_from(quoted_amounts, "amount_id")
+
+    for record in evidence_records:
+        if not isinstance(record, dict):
+            continue
+        record_id = str(record.get("evidence_id"))
+        validate_array_fields(errors, "evidence", record_id, record, ARRAY_FIELDS_BY_COLLECTION["evidence"])
+        validate_sources(errors, doc_ids, "evidence", record_id, record.get("sources"))
+        if record.get("category") == "seller_disclosures":
+            errors.append(f"evidence {record_id}: category must describe the subject, not seller_disclosures")
+        subcategory = str(record.get("subcategory", "")).strip().lower()
+        if subcategory in NON_SUBJECT_SUBCATEGORY_VALUES:
+            warnings.append(
+                f"evidence {record_id}: subcategory {subcategory!r} mixes source/report/workflow "
+                "metadata with the property subject; use a subject/topic subcategory and move the "
+                "metadata to statement_type, source_classifications, item_number, inspection_status, "
+                "repair_events, quoted_amounts, or sources"
+            )
+        if record.get("status") == "stated":
+            warnings.append(f"evidence {record_id}: status='stated' is deprecated; use claim_response and claim_certainty")
+
+    for relationship in evidence_relationships:
+        if not isinstance(relationship, dict):
+            continue
+        relationship_id = str(relationship.get("relationship_id"))
+        for field in ["from_evidence_id", "to_evidence_id"]:
+            evidence_id = relationship.get(field)
+            if evidence_id not in evidence_ids:
+                errors.append(f"relationship {relationship_id}: unknown {field} {evidence_id!r}")
+
+    for repair in repair_events:
+        if not isinstance(repair, dict):
+            continue
+        repair_id = str(repair.get("repair_id"))
+        validate_array_fields(errors, "repair_event", repair_id, repair, ARRAY_FIELDS_BY_COLLECTION["repair_event"])
+        validate_sources(errors, doc_ids, "repair_event", repair_id, repair.get("sources", []))
+        for evidence_id in repair.get("related_evidence_ids", []):
+            if evidence_id not in evidence_ids:
+                errors.append(f"repair_event {repair_id}: unknown related_evidence_id {evidence_id!r}")
+        for amount_id in repair.get("related_amount_ids", []):
+            if amount_id not in amount_ids:
+                errors.append(f"repair_event {repair_id}: unknown related_amount_id {amount_id!r}")
+
+    for amount in quoted_amounts:
+        if not isinstance(amount, dict):
+            continue
+        amount_id = str(amount.get("amount_id"))
+        validate_sources(errors, doc_ids, "amount", amount_id, amount.get("sources"))
+        parent_id = amount.get("parent_amount_id")
+        if parent_id != "none":
+            if parent_id not in amount_ids:
+                errors.append(f"amount {amount_id}: unknown parent_amount_id {parent_id!r}")
+            if parent_id == amount_id:
+                errors.append(f"amount {amount_id}: parent_amount_id cannot reference itself")
+
+    for diff in source_differences:
+        if not isinstance(diff, dict):
+            continue
+        diff_id = str(diff.get("difference_id"))
+        for evidence_id in diff.get("evidence_ids", []):
+            if evidence_id not in evidence_ids:
+                errors.append(f"difference {diff_id}: unknown evidence_id {evidence_id!r}")
+        if diff.get("resolution") != "none":
+            errors.append(f"difference {diff_id}: resolution must be exactly 'none'")
+
+    for missing in missing_information:
+        if not isinstance(missing, dict):
+            continue
+        missing_id = str(missing.get("missing_id"))
+        for document_id in missing.get("referenced_by", []):
+            if document_id not in doc_ids:
+                errors.append(f"missing_information {missing_id}: unknown referenced_by document_id {document_id!r}")
+
+    validate_hoa_sources(errors, doc_ids, evidence_ids, data.get("hoa", {}))
+
+    for component in system_components:
+        if not isinstance(component, dict):
+            continue
+        component_id = str(component.get("component_id"))
+        validate_array_fields(errors, "system_component", component_id, component, ARRAY_FIELDS_BY_COLLECTION["system_component"])
+        validate_sources(errors, doc_ids, "system_component", component_id, component.get("sources", []))
+        for evidence_id in component.get("related_evidence_ids", []):
+            if evidence_id not in evidence_ids:
+                errors.append(f"system_component {component_id}: unknown related_evidence_id {evidence_id!r}")
+
+    metadata = data.get("extraction_metadata", {})
+    if isinstance(metadata, dict):
+        if metadata.get("files_reviewed") != len(documents):
+            warnings.append(
+                f"extraction_metadata.files_reviewed is {metadata.get('files_reviewed')}, "
+                f"but documents length is {len(documents)}"
+            )
+        if metadata.get("records_extracted") != len(evidence_records):
+            warnings.append(
+                f"extraction_metadata.records_extracted is {metadata.get('records_extracted')}, "
+                f"but evidence_records length is {len(evidence_records)}"
+            )
+        actual_ocr = sum(1 for doc in documents if isinstance(doc, dict) and doc.get("ocr_required") is True)
+        if metadata.get("documents_with_ocr") != actual_ocr:
+            warnings.append(
+                f"extraction_metadata.documents_with_ocr is {metadata.get('documents_with_ocr')}, "
+                f"but {actual_ocr} documents have ocr_required=true"
+            )
+
+    for location in find_nulls(data):
+        errors.append(f"{location}: null is not allowed; use 'none' for unavailable scalar values")
+
+    return errors, warnings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("json_path", type=Path, help="Path to property_evidence.json")
+    parser.add_argument(
+        "--schema",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "schemas" / "property_evidence.schema.json",
+        help="Path to property_evidence.schema.json",
+    )
+    args = parser.parse_args()
+
+    try:
+        data = load_json(args.json_path)
+    except Exception as exc:
+        print(f"ERROR: could not load JSON: {exc}", file=sys.stderr)
+        return 1
+
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not isinstance(data, dict):
+        errors.append("top-level JSON value must be an object")
+    else:
+        missing = REQUIRED_TOP_LEVEL - set(data)
+        extra = set(data) - REQUIRED_TOP_LEVEL
+        for key in sorted(missing):
+            errors.append(f"missing top-level key: {key}")
+        for key in sorted(extra):
+            errors.append(f"unexpected top-level key: {key}")
+
+    if not errors:
+        schema_results = validate_with_jsonschema(data, args.schema)
+        for result in schema_results:
+            if result.startswith("jsonschema package not installed"):
+                warnings.append(result)
+            else:
+                errors.append(result)
+
+    if isinstance(data, dict):
+        ref_errors, ref_warnings = validate_references(data)
+        errors.extend(ref_errors)
+        warnings.extend(ref_warnings)
+
+    for warning in warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+
+    if errors:
+        for error in errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "schema_version": data.get("schema_version"),
+                "documents": len(data.get("documents", [])),
+                "evidence_records": len(data.get("evidence_records", [])),
+                "evidence_relationships": len(data.get("evidence_relationships", [])),
+                "repair_events": len(data.get("repair_events", [])),
+                "quoted_amounts": len(data.get("quoted_amounts", [])),
+                "source_differences": len(data.get("source_differences", [])),
+                "missing_information": len(data.get("missing_information", [])),
+                "system_components": len(data.get("system_components", [])),
+                "warnings": warnings,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

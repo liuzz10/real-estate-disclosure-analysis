@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hatch Home Evidence Extractor"
+  short_description: "Extract source-traceable disclosure evidence"
+  default_prompt: "Use $hatch-home-evidence-extractor to extract Layer 1 evidence from this real-estate disclosure package into JSON and HTML."

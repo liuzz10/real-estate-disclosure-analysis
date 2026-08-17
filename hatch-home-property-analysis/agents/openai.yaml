@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hatch Home Property Analysis"
+  short_description: "Category-based property evidence analysis"
+  default_prompt: "Use $hatch-home-property-analysis to turn a Hatch Home Layer 1 property_evidence.json into a category-based analysis HTML."

@@ -1,0 +1,711 @@
+{
+  "schema_version": "1.1",
+  "property": {
+    "address": "123 Example St, Fremont, CA 94536",
+    "year_built": 1962,
+    "property_type": "single_family",
+    "living_area": "1,480 sq ft",
+    "lot_size": "6,000 sq ft",
+    "bedrooms": 3,
+    "bathrooms": 2,
+    "stories": 1,
+    "garage": "2-car",
+    "hoa": "no",
+    "title_vesting": "Joint tenants"
+  },
+  "documents": [
+    {
+      "document_id": "DOC-001",
+      "document_type": "tds",
+      "title": "Transfer Disclosure Statement"
+    },
+    {
+      "document_id": "DOC-002",
+      "document_type": "home_inspection",
+      "title": "Home Inspection Report"
+    },
+    {
+      "document_id": "DOC-003",
+      "document_type": "wdo_report",
+      "title": "WDO Inspection Report"
+    },
+    {
+      "document_id": "DOC-004",
+      "document_type": "wdo_work_authorization",
+      "title": "Pest Work Authorization"
+    },
+    {
+      "document_id": "DOC-005",
+      "document_type": "solar_purchase_agreement",
+      "title": "Solar Purchase Agreement"
+    },
+    {
+      "document_id": "DOC-006",
+      "document_type": "mls",
+      "title": "MLS Listing"
+    },
+    {
+      "document_id": "DOC-007",
+      "document_type": "preliminary_title",
+      "title": "Preliminary Title Report"
+    },
+    {
+      "document_id": "DOC-008",
+      "document_type": "nhd",
+      "title": "Natural Hazard Disclosure"
+    }
+  ],
+  "evidence_records": [
+    {
+      "evidence_id": "EV-001",
+      "category": "wdo_pest",
+      "subcategory": "termite_activity",
+      "location": [
+        "garage"
+      ],
+      "component": [
+        "wall framing"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Subterranean termite damage was found in garage wall framing",
+      "raw_source_text": "Item 1A: Subterranean termite damage noted.",
+      "reported_by": "pest_inspector",
+      "claim_certainty": "confirmed",
+      "source_classifications": [
+        {
+          "scheme": "wdo",
+          "value": "section_i"
+        }
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-003",
+          "page": 3
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-002",
+      "category": "wdo_pest",
+      "subcategory": "termite_activity",
+      "location": [
+        "garage"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Wood-boring beetle emergence holes were observed in garage framing",
+      "reported_by": "pest_inspector",
+      "claim_certainty": "confirmed",
+      "source_classifications": [
+        {
+          "scheme": "wdo",
+          "value": "section_i"
+        }
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-003",
+          "page": 3
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-003",
+      "category": "wdo_pest",
+      "subcategory": "fungus_dryrot",
+      "location": [
+        "garage"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Fungus damage was found at the garage door trim",
+      "reported_by": "pest_inspector",
+      "source_classifications": [
+        {
+          "scheme": "wdo",
+          "value": "section_i"
+        }
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-003",
+          "page": 4
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-004",
+      "category": "wdo_pest",
+      "statement_type": "seller_report",
+      "normalized_fact": "Seller reported no awareness of past or present pest problems",
+      "reported_by": "seller",
+      "claim_response": "no",
+      "sources": [
+        {
+          "document_id": "DOC-001",
+          "page": 2
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-005",
+      "category": "wdo_pest",
+      "subcategory": "termite_activity",
+      "statement_type": "contract_term",
+      "normalized_fact": "Section I itemized work totaling $19,040 was authorized",
+      "amount": 19040,
+      "currency": "USD",
+      "sources": [
+        {
+          "document_id": "DOC-004",
+          "page": 1
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-010",
+      "category": "water_moisture",
+      "subcategory": "shower_leakage",
+      "location": [
+        "hall bathroom"
+      ],
+      "component": [
+        "shower pan"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "The hall bathroom shower was water-tested and leakage was observed at the shower pan",
+      "reported_by": "home_inspector",
+      "claim_certainty": "confirmed",
+      "source_classifications": [
+        {
+          "scheme": "inspection",
+          "value": "repair"
+        }
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 18
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-011",
+      "category": "water_moisture",
+      "subcategory": "shower_leakage",
+      "location": [
+        "hall bathroom"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Subfloor water staining was observed below the hall bathroom",
+      "reported_by": "pest_inspector",
+      "sources": [
+        {
+          "document_id": "DOC-003",
+          "page": 5
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-012",
+      "category": "water_moisture",
+      "subcategory": "shower_leakage",
+      "location": [
+        "hall bathroom"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "A later water test reported no active leakage but noted existing subfloor staining",
+      "reported_by": "home_inspector",
+      "claim_certainty": "uncertain",
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 19
+        }
+      ],
+      "extraction_confidence": "medium"
+    },
+    {
+      "evidence_id": "EV-020",
+      "category": "structure",
+      "subcategory": "foundation_condition",
+      "location": [
+        "crawlspace"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Foundation deterioration and offset supports were observed in the crawlspace",
+      "reported_by": "home_inspector",
+      "claim_certainty": "confirmed",
+      "source_classifications": [
+        {
+          "scheme": "inspection",
+          "value": "further_inspection"
+        }
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 8
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-021",
+      "category": "structure",
+      "statement_type": "seller_report",
+      "normalized_fact": "Seller reported no awareness of structural defects",
+      "reported_by": "seller",
+      "claim_response": "no",
+      "sources": [
+        {
+          "document_id": "DOC-001",
+          "page": 1
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-030",
+      "category": "solar",
+      "statement_type": "seller_report",
+      "normalized_fact": "Seller is aware of renewable energy improvements on the property",
+      "reported_by": "seller",
+      "claim_response": "yes",
+      "sources": [
+        {
+          "document_id": "DOC-001",
+          "page": 2
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-031",
+      "category": "solar",
+      "statement_type": "mls_statement",
+      "normalized_fact": "MLS remarks describe the solar system as owned with no balance and no lien",
+      "reported_by": "listing_agent",
+      "sources": [
+        {
+          "document_id": "DOC-006",
+          "page": 1
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-032",
+      "category": "solar",
+      "statement_type": "contract_term",
+      "normalized_fact": "Solar purchase documents reference GoodLeap financing with a purchase price of $24,104",
+      "amount": 24104,
+      "currency": "USD",
+      "sources": [
+        {
+          "document_id": "DOC-005",
+          "page": 2
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-033",
+      "category": "solar",
+      "statement_type": "professional_opinion",
+      "normalized_fact": "A structural letter states the roof structure can support the solar loading if properly installed",
+      "reported_by": "engineer",
+      "sources": [
+        {
+          "document_id": "DOC-005",
+          "page": 11
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-040",
+      "category": "roof_attic",
+      "subcategory": "roof_condition",
+      "statement_type": "inspector_observation",
+      "normalized_fact": "The roof is old and in the last half of expected life, requiring high maintenance",
+      "reported_by": "home_inspector",
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 6
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-041",
+      "category": "roof_attic",
+      "subcategory": "inspection_limitations",
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Solar panels restrict inspection of roof areas below the panels",
+      "reported_by": "home_inspector",
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 6
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-050",
+      "category": "electrical",
+      "subcategory": "outlets_grounding",
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Several outlets were found with open ground and reversed polarity",
+      "reported_by": "home_inspector",
+      "source_classifications": [
+        {
+          "scheme": "inspection",
+          "value": "safety_issue"
+        }
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 24
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-060",
+      "category": "title",
+      "statement_type": "title_record",
+      "normalized_fact": "A recorded equity-line deed of trust of $150,000 appears on the preliminary title report",
+      "amount": 150000,
+      "currency": "USD",
+      "sources": [
+        {
+          "document_id": "DOC-007",
+          "page": 4
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-061",
+      "category": "taxes_assessments",
+      "statement_type": "public_record",
+      "normalized_fact": "Annual property taxes are stated as $8,420",
+      "amount": 8420,
+      "currency": "USD",
+      "sources": [
+        {
+          "document_id": "DOC-008",
+          "page": 12
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-070",
+      "category": "natural_hazards",
+      "statement_type": "nhd_record",
+      "normalized_fact": "The property is located within a state responsibility area for wildfire",
+      "sources": [
+        {
+          "document_id": "DOC-008",
+          "page": 3
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-071",
+      "category": "property_identity",
+      "statement_type": "public_record",
+      "normalized_fact": "Public records list the year built as 1962 and living area as 1,480 square feet",
+      "sources": [
+        {
+          "document_id": "DOC-008",
+          "page": 2
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-080",
+      "category": "permits_renovations",
+      "statement_type": "seller_report",
+      "normalized_fact": "Seller is aware alterations were made to the property",
+      "reported_by": "seller",
+      "claim_response": "yes",
+      "sources": [
+        {
+          "document_id": "DOC-001",
+          "page": 2
+        }
+      ],
+      "extraction_confidence": "high"
+    },
+    {
+      "evidence_id": "EV-081",
+      "category": "permits_renovations",
+      "statement_type": "permit_record",
+      "normalized_fact": "A storage shed appears on the property with no corresponding permit identified",
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 30
+        }
+      ],
+      "extraction_confidence": "medium"
+    },
+    {
+      "evidence_id": "EV-090",
+      "category": "hvac",
+      "statement_type": "inspector_observation",
+      "normalized_fact": "The furnace started and operated during the inspection",
+      "reported_by": "home_inspector",
+      "inspection_status": "passed",
+      "sources": [
+        {
+          "document_id": "DOC-002",
+          "page": 21
+        }
+      ],
+      "extraction_confidence": "high"
+    }
+  ],
+  "evidence_relationships": [
+    {
+      "relationship_type": "same_issue",
+      "evidence_ids": [
+        "EV-010",
+        "EV-011",
+        "EV-012"
+      ]
+    },
+    {
+      "relationship_type": "quote_for",
+      "evidence_ids": [
+        "EV-001",
+        "EV-005"
+      ]
+    }
+  ],
+  "repair_events": [
+    {
+      "repair_id": "REP-001",
+      "description": "WDO Section I work authorization for termite, beetle, and fungus items",
+      "quoted_cost": 19040,
+      "completion_status": "unknown",
+      "related_evidence_ids": [
+        "EV-001",
+        "EV-002",
+        "EV-003",
+        "EV-005"
+      ],
+      "related_amount_ids": [
+        "AMT-001"
+      ],
+      "sources": [
+        {
+          "document_id": "DOC-004",
+          "page": 1
+        }
+      ]
+    }
+  ],
+  "quoted_amounts": [
+    {
+      "amount_id": "AMT-001",
+      "category": "wdo_pest",
+      "description": "WDO Section I itemized work authorization total",
+      "amount": 19040,
+      "currency": "USD",
+      "amount_type": "work_authorization",
+      "scope_relationship": "total",
+      "included_in_parent": false,
+      "sources": [
+        {
+          "document_id": "DOC-004",
+          "page": 1
+        }
+      ]
+    },
+    {
+      "amount_id": "AMT-002",
+      "category": "wdo_pest",
+      "description": "Fumigation line item, main house only",
+      "amount": 4200,
+      "currency": "USD",
+      "amount_type": "work_authorization",
+      "scope_relationship": "line_item_of_total",
+      "parent_amount_id": "AMT-001",
+      "included_in_parent": true,
+      "sources": [
+        {
+          "document_id": "DOC-004",
+          "page": 1
+        }
+      ]
+    },
+    {
+      "amount_id": "AMT-003",
+      "category": "solar",
+      "description": "Historical solar system purchase price",
+      "amount": 24104,
+      "currency": "USD",
+      "amount_type": "purchase_price",
+      "scope_relationship": "standalone",
+      "sources": [
+        {
+          "document_id": "DOC-005",
+          "page": 2
+        }
+      ]
+    },
+    {
+      "amount_id": "AMT-004",
+      "category": "title",
+      "description": "Recorded equity-line deed-of-trust amount",
+      "amount": 150000,
+      "currency": "USD",
+      "amount_type": "deed_of_trust",
+      "scope_relationship": "standalone",
+      "sources": [
+        {
+          "document_id": "DOC-007",
+          "page": 4
+        }
+      ]
+    },
+    {
+      "amount_id": "AMT-005",
+      "category": "taxes_assessments",
+      "description": "Annual property tax amount",
+      "amount": 8420,
+      "currency": "USD",
+      "amount_type": "property_tax",
+      "scope_relationship": "standalone",
+      "sources": [
+        {
+          "document_id": "DOC-008",
+          "page": 12
+        }
+      ]
+    }
+  ],
+  "source_differences": [
+    {
+      "difference_id": "DIF-001",
+      "topic": "Hall bathroom shower",
+      "evidence_ids": [
+        "EV-010",
+        "EV-012"
+      ],
+      "difference_type": "conflicting_observation",
+      "summary": "Inspection evidence documents shower pan leakage, while a later water-test record reports no active leakage but notes existing subfloor staining.",
+      "temporal_context": "Observations were recorded on different dates.",
+      "difference_basis": "Both records describe the same shower but reach different conclusions about active leakage.",
+      "resolution": "none"
+    },
+    {
+      "difference_id": "DIF-002",
+      "topic": "Structure / Foundation",
+      "evidence_ids": [
+        "EV-020",
+        "EV-021"
+      ],
+      "difference_type": "seller_vs_professional",
+      "summary": "Seller disclosures report no known structural defects, while inspection evidence documents foundation deterioration and offset supports.",
+      "difference_basis": "Seller knowledge statement versus professional observation.",
+      "resolution": "none"
+    },
+    {
+      "difference_id": "DIF-003",
+      "topic": "Solar financing",
+      "evidence_ids": [
+        "EV-031",
+        "EV-032"
+      ],
+      "difference_type": "conflicting_record",
+      "summary": "MLS materials describe the solar system as owned with no balance or lien, while purchase documentation references GoodLeap financing.",
+      "difference_basis": "Listing statement versus executed purchase agreement.",
+      "resolution": "none"
+    }
+  ],
+  "missing_information": [
+    {
+      "missing_id": "MIS-001",
+      "category": "wdo_pest",
+      "missing_type": "clearance_document",
+      "description": "A WDO completion or clearance document for the authorized Section I work was not identified in the package.",
+      "expectation_basis": "The package includes a Section I work authorization, which normally produces a completion or clearance record.",
+      "referenced_by": [
+        "EV-005"
+      ]
+    },
+    {
+      "missing_id": "MIS-002",
+      "category": "solar",
+      "missing_type": "payoff_confirmation",
+      "description": "Current GoodLeap payoff or paid-in-full confirmation was not identified.",
+      "expectation_basis": "Purchase documents reference third-party financing.",
+      "referenced_by": [
+        "EV-032"
+      ]
+    },
+    {
+      "missing_id": "MIS-003",
+      "category": "solar",
+      "missing_type": "utility_documentation",
+      "description": "Solar permission-to-operate documentation from the utility was not identified.",
+      "expectation_basis": "The package includes solar installation and permit material.",
+      "referenced_by": [
+        "EV-032"
+      ]
+    },
+    {
+      "missing_id": "MIS-004",
+      "category": "permits_renovations",
+      "missing_type": "permit_confirmation",
+      "description": "Permit confirmation for the storage shed was not identified.",
+      "expectation_basis": "An accessory structure appears in the inspection report.",
+      "referenced_by": [
+        "EV-081"
+      ]
+    },
+    {
+      "missing_id": "MIS-005",
+      "category": "title",
+      "missing_type": "payoff_confirmation",
+      "description": "HELOC payoff or reconveyance confirmation was not identified.",
+      "expectation_basis": "The preliminary title report shows a recorded equity-line deed of trust.",
+      "referenced_by": [
+        "EV-060"
+      ]
+    }
+  ],
+  "hoa": {
+    "hoa_exists": false
+  },
+  "system_components": [
+    {
+      "component": "Furnace",
+      "category": "hvac",
+      "manufacturer": "Carrier",
+      "age": "18 years",
+      "related_evidence_ids": [
+        "EV-090"
+      ]
+    }
+  ],
+  "extraction_metadata": {
+    "generated_at": "2026-08-14T10:22:31-07:00",
+    "extractor": "hatch-home-evidence-extractor"
+  }
+}

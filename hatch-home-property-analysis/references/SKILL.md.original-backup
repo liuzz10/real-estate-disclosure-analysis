@@ -1,0 +1,158 @@
+---
+name: hatch-home-property-analysis
+description: Analyze Hatch Home Layer 1 `property_evidence.json` files into buyer-facing, category-based property analysis HTML. Use when Codex needs to create a second-layer analysis report from evidence extracted by `hatch-home-evidence-extractor`, organized by property systems/categories such as structure, plumbing, HVAC, WDO/pest, solar, title, HOA, hazards, permits, and missing/source-difference records, without action plans, buyer recommendations, risk scores, offer strategy, or legal conclusions.
+---
+
+# Hatch Home Property Analysis
+
+## Purpose
+
+Turn a validated Layer 1 `property_evidence.json` into a Layer 2 category-based analysis report.
+
+Layer 1 answers: **What do the documents say?**
+
+Layer 2 answers: **What does the collected evidence show by property category?**
+
+Do not recommend actions, assign risk levels, estimate costs, resolve contradictions, or give legal/offer advice.
+
+## Inputs And Outputs
+
+Input:
+
+- `property_evidence.json` from `hatch-home-evidence-extractor`, schema version `1.1`.
+
+Default output:
+
+- `property_analysis_report.html` next to the input JSON unless the user specifies an output path.
+
+Use `scripts/render_analysis_report.py` for the default deterministic HTML:
+
+```bash
+python3 scripts/render_analysis_report.py /path/to/property_evidence.json
+```
+
+To specify an output path:
+
+```bash
+python3 scripts/render_analysis_report.py /path/to/property_evidence.json /path/to/property_analysis_report.html
+```
+
+## Required Reference
+
+Read `references/analysis_taxonomy.md` before creating or modifying a Layer 2 analysis report. It defines section order, category grouping, summary language, and prohibited conclusions.
+
+## Analysis Boundary
+
+Keep the report buyer-facing but non-advisory.
+
+Allowed:
+
+- Summarize what evidence exists within each property category.
+- Distinguish no-issue seller reports from observed/documented issues.
+- Identify seller reports, professional observations, permit records, contract terms, title records, MLS statements, and advisory/public-record items.
+- Surface source differences and missing confirmations neutrally.
+- Show explicit quoted amounts, repair events, system components, and source citations.
+
+Do not:
+
+- Say the buyer should do something.
+- Recommend inspections, repairs, credits, renegotiation, closing conditions, or legal review.
+- Label the home as good/bad/safe/unsafe or assign risk scores.
+- Resolve which source is correct.
+- Infer repair completion, permit finaling, payoff, insurability, code compliance, or title clarity unless the JSON directly states it.
+- Add facts from source PDFs or outside knowledge. Layer 2 uses only the JSON.
+
+## Report Structure
+
+Add a **Property Quality Overview** section immediately after Property Metadata. It should provide a high-level overview for every rendered category section using a house-style map. Each map node should show the category name plus compact `Issues: n` text, while node color represents issue count: 0 is green, 1-4 is very light red, 5-9 is medium red, 10-14 is deeper red, and 15 or more is deepest red. Use the same red color values as the left-side directory issue badges. On hover and keyboard focus, show a compact tooltip with `Condition`, `No-Repair Confidence`, and `Evidence Strength` as five-star ratings plus `Issues`. Use only the node's background and border color for the default state; do not add a colored left-side stripe. Place physical house systems inside/on the house and external/document-context categories such as HOA, Natural Hazards / Environmental, Title / Liens / Taxes, Permits / Renovations, Property Identity / MLS, and Other outside the house. Treat this as a reading index and evidence summary, not a recommendation, risk rating, or legal conclusion.
+
+Add a concise **How To Read This Report** section immediately after Property Quality Overview. Keep only the explanations readers need to interpret the report: color cues, score/count meanings, subcategory badge meaning, certainty vs confidence, source differences, missing information, and quoted amounts. Explain briefly that subcategory badges summarize the evidence mix inside the group. Omit long evidence-type or tag glossaries unless the user asks for them. State clearly that colors and scores are reading aids, not recommendations or legal conclusions.
+
+Add a left-side section directory / table of contents for HTML reports. It should include Property Metadata, Property Quality Overview, How To Read This Report, and each rendered category section, and each entry should link to that section anchor. For category entries, reserve a right-aligned badge column and show a red circular issue-count badge when `Issues` is greater than zero. The badge color should darken with issue count: 1-4 very light red, 5-9 medium red, 10-14 deeper red, and 15 or more deepest red. On narrow screens, render the directory as a compact top navigation instead of a left column.
+
+In the report header, show both timestamps when available: `Evidence data generated` from Layer 1 `extraction_metadata.generated_at`, and `Analysis generated` from the Layer 2 render time.
+
+In the HTML Property Metadata section, render overview cards in fixed rows when fields are present: row 1 is Address, Year Built, and Type; row 2 is Living Area and Lot Size; row 3 is Beds, Baths, and Stories; row 4 contains other overview fields such as APN, Garage, HOA, and Title Vesting as separate cards.
+
+Each category section starts with a short **Category Summary** before evidence details. Write it for readers with no disclosure or real-estate experience: use plain language, keep each paragraph to no more than two sentences, and avoid raw inspection item-number lists or unexplained WDO/inspection classifications in the opening summary. When a summary paragraph cites evidence records, render those references as compact superscript-style `EV-###` markers at the paragraph's upper right. Keep the final `Evidence mix` line.
+
+Before the Category Summary, render a compact score strip without an extra heading. Use a five-star visual plus a small numeric label for the three `/5` scores:
+
+- `Condition: n/5` where 5 is best and 1 is weakest/worst, based on condition evidence in the category
+- `No-Repair Confidence: n/5` where 5 means few/no repair, cost, or further-inspection signals and 1 means strong repair/cost signals
+- `Evidence Strength: n/5` where 5 means clearer/stronger source evidence and 1 means weak, uncertain, limited, missing, or conflicting evidence
+- `Issues: n` as a count of concern/problem evidence records, not a count of action items
+
+Treat these scores as JSON-derived evidence summaries, not risk scores, advice, or recommendations.
+
+Use this section pattern:
+
+1. Category Summary
+2. Evidence
+3. Related Repair Events
+4. Explicit Financial Amounts
+5. System Components
+6. Source Differences
+7. Missing Information
+
+Within the Evidence subsection, group cards by `subcategory` when records in that category section have meaningful subcategory values. Keep the existing ungrouped card grid for sections where no evidence records have a meaningful subcategory. This grouping is a readability aid only; it must not change, rewrite, or reclassify the JSON evidence.
+
+Render subcategory groups with a clear group header that includes the subcategory label, record count, and a muted Issue/Favorable/Context/Mixed badge derived from the contained evidence cards. Do not render a separate group-level summary under subcategory headers; keep summary language in the category-level Category Summary and keep factual detail in the evidence cards.
+
+Use whitespace, spacing, and group rhythm to express evidence grouping. Avoid horizontal divider lines inside the Evidence subsection or inside evidence cards unless a table requires grid lines.
+
+In `Explicit Financial Amounts`, separate total/standalone amounts from itemized line items. Use `scope_relationship`, `parent_amount_id`, and `included_in_parent` to show whether a line item is included in a parent total and to avoid double-counting.
+
+The summary should mention, when present:
+
+- specific no-issue or favorable records, such as seller-reported no known defects or passed/completed records
+- specific seller-disclosed conditions or features
+- specific professional/inspection observations or documented issues
+- specific permit/title/contract/public-record items
+- specific quoted/proposed work, stated amounts, or potentially cost-bearing records
+- specific source differences
+- specific missing confirmations
+
+Evidence cards should use muted visual emphasis:
+
+- concern/problem evidence: soft red card
+- favorable/no-issue/passed evidence: soft green card
+- neutral/objective context: default card
+
+Use only card background and border color for concern/favorable emphasis. Do not use colored left-side vertical stripes on evidence cards.
+
+Evidence card headings should be concise and should omit leading source attribution such as "Seller reported", "Home inspector stated", "NHD states", or "MLS remarks state" when the source is already shown in Type, Reported By, and source tags. Preserve the factual substance and do not turn unknown/no-awareness statements into affirmative facts.
+
+Metadata tags should be color-coded by field label, such as Type, Reported By, Response, Certainty, Confidence, Location, and Source Class. Do not render Category, Component, Item, or Inspection as evidence-card tags by default.
+
+Keep evidence card hierarchy calm: show the concise finding first, then the source excerpt and source-specific details, then metadata tags and document source chips at the bottom. Use a primary metadata row for Type, Reported By, Response, Certainty, and Confidence, and a lighter secondary row for Location and Source Class.
+
+Use neutral phrasing:
+
+- "Seller disclosures report no known plumbing defects, while inspection records describe plumbing-related observations."
+- "The solar records include seller-reported ownership/no balance and a purchase agreement that identifies GoodLeap financing."
+- "The package includes a WDO work authorization, but no WDO clearance document is identified in the JSON."
+- "Roof/attic records describe solar panels restricting inspection below the panels, an old/high-maintenance roof, incorrectly installed attic insulation, and attic water stains described as active or unresolved."
+
+Avoid advisory phrasing:
+
+- "Buyer should request..."
+- "This is a red flag..."
+- "Require seller to..."
+- "Do not close until..."
+
+## Workflow
+
+1. Confirm the input is a Layer 1 `property_evidence.json`.
+2. Read `references/analysis_taxonomy.md`.
+3. Generate HTML from JSON only.
+4. Ensure each section summary is neutral, source-traceable, and category-based.
+5. Verify the report does not contain recommendations, action plans, offer strategy, legal conclusions, or risk scores.
+
+## Script Notes
+
+`scripts/render_analysis_report.py` uses only Python standard-library modules and does not modify the input JSON.
+
+Keep reusable fixed report copy, such as `How To Read This Report`, in renderer constants such as `REPORT_GUIDE_CARDS`; use rendering helpers to turn those constants into HTML.
+
+The script produces a conservative default report. If the user wants a more editorial HTML, Codex may use the script output as a baseline, but any added text must still be supported by JSON fields and follow the Layer 2 boundary.
