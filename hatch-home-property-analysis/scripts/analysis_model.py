@@ -1585,6 +1585,209 @@ def property_synthesis(categories: list[dict[str, Any]], findings: list[dict[str
 
 
 # --------------------------------------------------------------------------
+# Evidence display headings
+# --------------------------------------------------------------------------
+#
+# Layer 1 writes normalized facts with source attribution baked into the
+# sentence ("Home inspector described X as Y"). The buyer-facing card already
+# shows Type and Reported By, so the attribution is redundant in the heading.
+#
+# These rules must stay DOMAIN-generic. Never encode a specific property,
+# city, vendor, or a whole sentence from one disclosure package: a rule such
+# as "City of Fremont solar permit revision" silently stops matching on the
+# next property and leaves raw attribution in the heading. Source prefixes are
+# derived from the package's own `documents` and `reported_by` values instead.
+
+ATTRIBUTION_ACRONYMS = {
+    "adu", "apn", "cc&r", "ccr", "hoa", "hvac", "mls", "nhd",
+    "pto", "tds", "wdo",
+}
+
+# Generic role nouns that appear as sentence subjects in disclosure prose.
+ATTRIBUTION_ROLE_NOUNS = {
+    "agent", "appraiser", "buyer", "city", "county", "engineer",
+    "escrow", "inspector", "lender", "listing agent", "owner", "seller",
+    "surveyor", "title company",
+}
+
+# Generic nouns trailing a document title, stripped to form shorter variants.
+DOCUMENT_TITLE_TAILS = {
+    "advisory", "agreement", "certificate", "copy", "detail", "disclosure",
+    "letter", "questionnaire", "report", "statement", "summary",
+}
+
+ATTRIBUTION_ACTIONS = {
+    "answered", "certified", "classified", "classifies", "described",
+    "describes", "discovered", "disclosed", "found", "identified",
+    "identifies", "includes", "indicated", "indicates", "lists", "noted",
+    "notes", "observed", "quotes", "recorded", "records", "report",
+    "reported", "reports", "requires", "shows", "state", "stated", "states",
+}
+
+
+def _humanize_source_token(value: Any) -> str:
+    """Humanize a snake_case token, preserving domain acronyms."""
+    words = [word for word in re.split(r"[_\-\s]+", _text(value).strip()) if word]
+    if not words:
+        return ""
+    rendered = []
+    for index, word in enumerate(words):
+        lowered = word.lower()
+        if lowered in ATTRIBUTION_ACRONYMS:
+            rendered.append(lowered.upper())
+        elif index == 0:
+            rendered.append(word[0].upper() + word[1:].lower())
+        else:
+            rendered.append(word.lower())
+    return " ".join(rendered)
+
+
+def attribution_prefixes(data: dict[str, Any]) -> list[str]:
+    """Source-attribution prefixes derived from this package's own metadata.
+
+    Nothing here is hardcoded to one property: the candidates come from the
+    package's document titles/types and the reported_by values it actually
+    uses, plus generic real-estate role nouns.
+    """
+    candidates: set[str] = set(_humanize_source_token(noun) for noun in ATTRIBUTION_ROLE_NOUNS)
+
+    for document in data.get("documents", []) or []:
+        if not isinstance(document, dict):
+            continue
+        for key in ("title", "document_type"):
+            rendered = _humanize_source_token(document.get(key)) if key == "document_type" else _compact(_text(document.get(key)))
+            if not rendered:
+                continue
+            candidates.add(rendered)
+            # Shorter variants: drop trailing generic document nouns so
+            # "Home Inspection Report" also matches "Home Inspection".
+            words = rendered.split()
+            while len(words) > 1 and words[-1].lower() in DOCUMENT_TITLE_TAILS:
+                words = words[:-1]
+                candidates.add(" ".join(words))
+
+    for record in data.get("evidence_records", []) or []:
+        if isinstance(record, dict):
+            rendered = _humanize_source_token(record.get("reported_by"))
+            if rendered:
+                candidates.add(rendered)
+                # "home_inspector" also appears as "Home inspection".
+                if rendered.lower().endswith(" inspector"):
+                    candidates.add(rendered[: -len(" inspector")] + " inspection")
+
+    # Longest first so "Listing agent" wins over "Agent".
+    return sorted((value for value in candidates if value), key=len, reverse=True)
+
+
+# Generic disclosure-language normalizations, applied after the source
+# attribution prefix is removed. These describe how disclosure forms phrase
+# awareness answers; they carry no property-specific facts.
+_DISCLOSURE_REWRITES: list[tuple[str, str]] = [
+    (r"^seller\s+is\s+not\s+aware\s+of\s+", "No awareness of "),
+    (r"^seller\s+reported\s+no\s+awareness\s+of\s+", "No awareness of "),
+    (r"^no\s+awareness\s+of\s+", "No awareness of "),
+    (r"^seller\s+answered\s+no\s+to\s+awareness\s+of\s+", "No awareness of "),
+    (r"^seller\s+answered\s+don'?t\s+know\s+whether\s+", "Unknown whether "),
+    (r"^seller\s+answered\s+don'?t\s+know\s+for\s+", "Unknown for "),
+    (r"^answered\s+don'?t\s+know\s+whether\s+", "Unknown whether "),
+    (r"^answered\s+don'?t\s+know\s+for\s+", "Unknown for "),
+    (r"^seller\s+answered\s+yes\s+that\s+", ""),
+    (r"^seller\s+answered\s+no\s+that\s+", "Not "),
+    (r"^seller\s+reported\s+the\s+existence\s+of\s+", "Existence of "),
+    (r"^seller\s+reported\s+awareness\s+of\s+", "Awareness of "),
+    (r"^seller\s+reported\s+uncertainty\s+whether\s+", "Uncertain whether "),
+    (r"^seller\s+reported\s+no\s+material\s+facts\s+or\s+defects\s+", "No material facts or defects "),
+    (r"^did\s+not\s+inspect\s+", "Did not inspect "),
+]
+
+# Generic "<subject> <verb> <object> as <value>" reshaping.
+_RESHAPE_REWRITES: list[tuple[str, str]] = [
+    (r"^described\s+(.+?)\s+as\s+(.+)$", r"\1 is \2"),
+    (r"^describes\s+(.+?)\s+as\s+(.+)$", r"\1 is \2"),
+    (r"^classified\s+(.+?)\s+as\s+(.+)$", r"\1 classified as \2"),
+    (r"^classifies\s+(.+?)\s+as\s+(.+)$", r"\1 classified as \2"),
+    (r"^identifies\s+(.+?)\s+as\s+(.+)$", r"\1 identified as \2"),
+    (r"^identified\s+(.+?)\s+as\s+(.+)$", r"\1 identified as \2"),
+]
+
+
+def _sentence_case(value: str) -> str:
+    value = value.strip()
+    return value[0].upper() + value[1:] if value else value
+
+
+def evidence_display_heading(record: dict[str, Any], prefixes: list[str]) -> str:
+    """Concise heading: drop redundant source attribution, keep the fact.
+
+    Unknown / no-awareness statements are never turned into affirmative facts.
+    """
+    heading = _compact(
+        _text(record.get("normalized_fact"))
+        or _text(record.get("raw_source_text"))
+        or _text(record.get("evidence_id"))
+    )
+    if not heading:
+        return ""
+    # Layer 1 may carry HTML-escaped apostrophes.
+    heading = heading.replace("&#x27;", "'").replace("&apos;", "'").replace("\u2019", "'")
+
+    if prefixes:
+        prefix_pattern = "|".join(re.escape(prefix) for prefix in prefixes)
+        action_pattern = "|".join(
+            re.escape(action) for action in sorted(ATTRIBUTION_ACTIONS, key=len, reverse=True)
+        )
+        # Only strip an explicit "<Source> <reporting verb> [that] ..." frame.
+        # A bare "<Source> ..." prefix is NOT stripped: in "Seller is aware of
+        # X" the source is the sentence subject, and removing it would leave
+        # the fragment "Is aware of X".
+        match = re.match(
+            rf"^(?:{prefix_pattern})\s+({action_pattern})\s+(?:that\s+)?(.*)$",
+            heading,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            action, rest = match.group(1), match.group(2)
+            # Reshape rules need the reporting verb ("classifies X as Y" ->
+            # "X classified as Y"), so try them before discarding it.
+            reshaped = ""
+            candidate = f"{action} {rest}".strip()
+            for pattern, replacement in _RESHAPE_REWRITES:
+                updated = re.sub(pattern, replacement, candidate, count=1, flags=re.IGNORECASE)
+                if updated != candidate:
+                    reshaped = updated
+                    break
+            heading = reshaped or rest or heading
+
+    for pattern, replacement in _DISCLOSURE_REWRITES:
+        updated = re.sub(pattern, replacement, heading, count=1, flags=re.IGNORECASE)
+        if updated != heading:
+            heading = updated
+            break
+
+    for pattern, replacement in _RESHAPE_REWRITES:
+        updated = re.sub(pattern, replacement, heading, count=1, flags=re.IGNORECASE)
+        if updated != heading:
+            heading = updated
+            break
+
+    return _sentence_case(_compact(heading))
+
+
+def build_evidence_display(data: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Per-evidence presentation strings, derived from Layer 1 only."""
+    prefixes = attribution_prefixes(data)
+    display: dict[str, dict[str, str]] = {}
+    for record in data.get("evidence_records", []) or []:
+        if not isinstance(record, dict):
+            continue
+        evidence_id = _text(record.get("evidence_id"))
+        if not evidence_id:
+            continue
+        display[evidence_id] = {"heading": evidence_display_heading(record, prefixes)}
+    return display
+
+
+# --------------------------------------------------------------------------
 # Full analysis assembly
 # --------------------------------------------------------------------------
 
@@ -1650,6 +1853,7 @@ def build_analysis(data: dict[str, Any], generated_at: str = "") -> dict[str, An
         "findings": findings,
         "key_finding_ids": [item["finding_id"] for item in key_findings(findings)],
         "categories": categories,
+        "evidence_display": build_evidence_display(data),
         "open_questions": open_questions(data),
         "cross_document_differences": cross_document_differences(data),
     }

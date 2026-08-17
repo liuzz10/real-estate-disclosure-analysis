@@ -47,13 +47,33 @@ Validate the derived analysis:
 python3 scripts/validate_analysis.py /path/to/property_evidence.json
 ```
 
+To also write the derived analysis as JSON for downstream layers:
+
+```bash
+python3 scripts/render_analysis_report.py /path/to/property_evidence.json report.html --emit-analysis
+```
+
+## The Layer 2 Analysis Artifact
+
+`--emit-analysis` writes `property_analysis.json` (schema `2.0`) beside the input unless a path is given. It holds `findings`, `key_finding_ids`, `categories`, `evidence_display`, `counts`, and a `source` fingerprint.
+
+Both artifacts come from one `build_analysis()` call in a single run, so the JSON and the HTML can never disagree about the same package. Do not add a separate command that renders HTML from a previously written JSON.
+
+`source` records the Layer 1 `schema_version`, `extraction_generated_at`, `evidence_record_count`, and `document_count`. A consumer that pairs this file with a re-extracted `property_evidence.json` must compare those values first: finding fields such as `evidence_ids` are pointers into Layer 1, and a stale pairing misresolves them silently.
+
+Layer 3 reads `property_evidence.json` and `property_analysis.json` and writes to neither. Read category status from `categories`, never by inferring it from the findings it contains: `category_status()` applies a materiality gate that downgrades a category holding a `significant_concern` finding to `notable` unless the evidence is weighty, so the two can legitimately differ.
+
+When findings are wrong, fix `scripts/analysis_model.py` and regenerate. Never hand-edit `property_analysis.json`, and never change Layer 1 semantics to make Layer 2 output easier.
+
 ## Architecture
 
 Layer 2 separates semantics from presentation. Keep them separate.
 
-- `scripts/analysis_model.py` derives the analysis: findings, category rollups, statuses, repair/cost signals, evidence strength, open questions, cross-document differences, and the property-level synthesis. It contains no HTML.
+- `scripts/analysis_model.py` derives the analysis: findings, category rollups, statuses, repair/cost signals, evidence strength, open questions, cross-document differences, the property-level synthesis, and `evidence_display`. It contains no HTML.
 - `scripts/render_analysis_report.py` renders HTML from that model.
 - `scripts/validate_analysis.py` enforces the Layer 2 invariants.
+
+`evidence_display` holds the buyer-facing heading for each evidence record, with redundant source attribution removed. Attribution prefixes are derived from the package's own `documents` titles/types and `reported_by` values — never hardcoded — so headings generalize to the next property.
 
 All scripts use only Python standard-library modules and never modify the input JSON.
 
@@ -63,19 +83,40 @@ A regression fixture lives at `tests/fixtures/property_evidence.json`.
 
 Layer 2 distinguishes **evidence records** from **analytical findings**. Layer 1 evidence stays atomic; Layer 2 clusters related evidence into a smaller number of buyer-facing findings. One underlying issue may have many supporting records, and the buyer should see one finding rather than several unrelated problems.
 
-A finding carries `finding_id`, `title`, `primary_category`, `related_categories`, `status`, `summary`, `evidence_strength`, `repair_cost_signal`, `evidence_ids`, `repair_event_ids`, and `amount_ids`.
+A finding carries `finding_id`, `title`, `primary_category`, `primary_section`, `related_categories`, `related_sections`, `status`, `summary`, `evidence_strength`, `repair_cost_signal`, `repair_cost_display`, `evidence_ids`, `repair_event_ids`, `amount_ids`, `difference_ids`, `missing_ids`, `material_evidence_count`, `supporting_evidence_count`, `safety_related`, and `source_types`. `finding_id` is minted during clustering and does not exist in Layer 1.
 
-Cluster evidence using, in order: explicit `evidence_relationships`; records placed in tension by a material `source_difference`; records tied to the same repair event; same category plus same location/component; and same category plus same meaningful subcategory.
+Clustering is implemented as a union-find over `evidence_id` values in `cluster_evidence()`, which merges in six passes:
 
-Clustering happens only in Layer 2. Never merge Layer 1 evidence records, and never change Layer 1 semantics to make the Layer 2 presentation easier.
+1. Explicit `evidence_relationships`, restricted to the linking relationship types. Contradiction types link too: a disputed subject should read as one contested finding, not two unrelated problems.
+2. Records placed in tension by a material `source_difference`.
+3. Records tied to the same repair event via `related_evidence_ids`.
+4. Same section plus identical normalized location/component.
+5. Records with no location, grouped by section plus evidence role — the `record_bucket()` value (`professional_findings`, `documented_findings`, `seller_reported`, `favorable_evidence`, `relevant_context`), **not** subcategory. Layer 1 subcategory is a fine-grained topic tag that usually holds a single record, so clustering on it would leave the buyer with one near-duplicate finding per atomic record.
+6. Consolidation: when a section still holds more than four clusters, its clusters are merged by dominant role so the section reads as a handful of findings rather than a mirror of the evidence table.
+
+Clusters are ordered by their lowest Layer 1 record index, so finding IDs are stable across runs of the same input.
+
+Because union-find is transitive, an aggressive pass can chain unrelated records into one finding. `_cluster_title()` guards the title against this by requiring a location to be shared by a substantial share of the cluster before it appears.
+
+Clustering happens only in Layer 2. Never merge Layer 1 evidence records, and never change Layer 1 semantics to make the Layer 2 presentation easier. When clusters fragment — a repair quote separated from the condition it prices — the cause is usually missing Layer 1 linkage (`evidence_relationships`, `location`, `component`, or `related_evidence_ids`); fix the extractor and re-extract.
 
 ## Analytical Status Taxonomy
 
 Every finding and category carries exactly one status: `significant_concern`, `notable`, `favorable`, `neutral_context`, `unresolved`, or `not_applicable`.
 
+Finding status comes from `_cluster_status()`: a material adverse condition is `significant_concern` even when a confirmation is missing; otherwise a conflict or missing confirmation is `unresolved`, then `notable`, then `favorable`, then `neutral_context`.
+
+Category status is **not** the maximum of its findings. `category_status()` applies a materiality gate: a category holding `significant_concern` findings stays `significant_concern` only when the evidence is safety-related, priced, or carries enough material records; otherwise it reads `notable`. Without this gate a thorough inspection report turns every system red and the report reads as alarmist.
+
+`evidence_strength` is `mixed` whenever a material source difference is present — that check precedes the score-based `strong` / `moderate` / `limited` determination.
+
+A `source_difference` is material when its `difference_type` is not a wording, formatting, rounding, or terminology variant and it carries a summary or topic.
+
+Key Findings selects `significant_concern` and `unresolved` first, then `notable`, and tops up with `favorable` only to reach the minimum of three; the list is capped at eight by descending `_finding_weight()`.
+
 Do not classify a fact as a problem merely because the seller answered "Yes", a system exists, an alteration occurred, a document contains a cost, a system has an age, or financing existed historically. "The property has solar panels", "Seller is aware of renewable-energy improvements", and "Seller is aware alterations were made" are context, not concerns.
 
-Do not translate "seller reports no awareness of a defect" into "looks okay" or classify it as `favorable`. Seller statements describe seller knowledge, not professional confirmation. Never render `not_applicable` as favorable; show `N/A` with a short reason such as `No HOA indicated`.
+Do not translate "seller reports no awareness of a defect" into "looks okay" or classify it as `favorable`. Seller statements describe seller knowledge, not professional confirmation. Public-record and advisory statements — NHD zone determinations, tax records, MLS facts — are neutral context even when the answer is "not in a hazard zone": an absent designation is not an affirmative favorable finding. Never render `not_applicable` as favorable; show `N/A` with a short reason such as `No HOA indicated`.
 
 ## Required Reference
 
@@ -188,7 +229,7 @@ Keep evidence card hierarchy calm: show the concise finding first, then the sour
 Use neutral phrasing:
 
 - "Seller disclosures report no known plumbing defects, while inspection records describe plumbing-related observations."
-- "The solar records include seller-reported ownership/no balance and a purchase agreement that identifies GoodLeap financing."
+- "The solar records include seller-reported ownership/no balance and a purchase agreement that identifies third-party financing."
 - "The package includes a WDO work authorization, but no WDO clearance document is identified in the JSON."
 - "Roof/attic records describe solar panels restricting inspection below the panels, an old/high-maintenance roof, incorrectly installed attic insulation, and attic water stains described as active or unresolved."
 
@@ -207,10 +248,13 @@ Avoid advisory phrasing:
 4. Run `scripts/validate_analysis.py` and fix reported errors.
 5. Ensure each section summary is neutral, source-traceable, and category-based.
 6. Verify the report does not contain recommendations, action plans, offer strategy, legal conclusions, or risk scores.
+7. Confirm no property-specific literal was introduced into the scripts; `[source-purity]` must pass.
 
 ## Validation Requirements
 
 `scripts/validate_analysis.py` enforces: every Key Finding references supporting Layer 1 evidence; finding evidence, repair, and amount IDs all exist; finding counts are finding counts rather than evidence-record counts; `not_applicable` is never rendered as favorable; seller `no awareness` alone never creates a favorable finding; neutral existence facts never create concern findings; unresolved findings identify a real discrepancy or missing confirmation; no generated text contains buyer-action language; quoted and historical amounts stay distinct; and no amount is double-counted against a parent total.
+
+It also enforces that every evidence record has a display heading (`[display-coverage]`); that headings never drop an unknown / no-awareness qualifier, so a hedged statement is not rewritten into an affirmative fact (`[display-preserves-hedging]`); and that neither the model nor the renderer hardcodes a property-specific literal (`[source-purity]`).
 
 Run `python3 scripts/validate_analysis.py --self-test` to check the guards themselves.
 
@@ -218,6 +262,10 @@ Run `python3 scripts/validate_analysis.py --self-test` to check the guards thems
 
 `scripts/render_analysis_report.py` uses only Python standard-library modules and does not modify the input JSON.
 
-Keep reusable fixed report copy, such as `How To Read This Report`, in renderer constants such as `REPORT_GUIDE_CARDS`; use rendering helpers to turn those constants into HTML.
+No Layer 2 script may hardcode a property-specific literal — a city, a vendor, a dollar amount, a year, or a whole sentence copied from one disclosure package. Such a rule silently stops matching on the next property, leaving raw attribution in the report, and can rewrite a different sentence that merely looks similar. Derive presentation text from Layer 1 fields plus domain-generic patterns. `validate_analysis.py` enforces this as `[source-purity]`.
+
+Keep reusable fixed report copy, such as `How To Read This Report`, in renderer constants such as `REPORT_GUIDE_CARDS`; use rendering helpers to turn those constants into HTML. Copy that describes the report itself is not property content and belongs in the renderer. Copy that describes the property belongs in the model, surfaced through the analysis.
+
+When changing heading or summary wording, regenerate the fixture report and diff it against the previous output. A change should touch only the records it was meant to touch.
 
 The script produces a conservative default report. If the user wants a more editorial HTML, Codex may use the script output as a baseline, but any added text must still be supported by JSON fields and follow the Layer 2 boundary.

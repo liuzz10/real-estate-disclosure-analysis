@@ -336,107 +336,34 @@ def sentence_case(value: str) -> str:
     return value[0].upper() + value[1:]
 
 
-def evidence_heading(record: dict[str, Any]) -> str:
-    heading = compact_space(text(record.get("normalized_fact") or record.get("raw_source_text") or record.get("evidence_id")))
-    complex_rewrites = [
-        (r"^Home inspector described (.+?) as (.+)$", lambda match: f"{match.group(1)} is {match.group(2)}"),
-        (r"^Home inspector started the furnace and it worked during the inspection$", lambda match: "Furnace worked during the inspection"),
-        (r"^Home inspector checked AC register temperature readings and reported all were below 60 degrees$", lambda match: "AC register temperature readings were all below 60 degrees"),
-        (r"^Pest report classifies (.+?) as (.+)$", lambda match: f"{match.group(1)} are classified as {match.group(2)}"),
-        (r"^Pest report classified (.+?) as (.+)$", lambda match: f"{match.group(1)} classified as {match.group(2)}"),
-        (r"^Seller reported the property was built before 1978 and reported (.+)$", lambda match: f"The property was built before 1978; {match.group(1)}"),
-        (r"^Solar questionnaire identifies (.+?) as installation company and states (.+)$", lambda match: f"{match.group(1)} is the installation company; {match.group(2)}"),
-        (r"^Solar questionnaire reports seller is not aware of (.+)$", lambda match: f"No awareness of {match.group(1)}"),
-        (r"^Earthquake Risk Disclosure states seller answered Don't Know for strengthening of unreinforced masonry foundation or exterior walls$", lambda match: "Unknown whether unreinforced masonry foundation or exterior walls were strengthened"),
-    ]
-    for pattern, replacement in complex_rewrites:
-        match = re.match(pattern, heading, flags=re.IGNORECASE)
-        if match:
-            return sentence_case(replacement(match))
+# Layer 2 presentation strings for the package being rendered, populated once
+# per render from `analysis["evidence_display"]`. Held module-level so heading
+# lookups do not have to be threaded through every nested render helper.
+_EVIDENCE_DISPLAY: dict[str, Any] = {}
 
-    rewrites = [
-        (r"^Seller reported no awareness of\s+", "No awareness of "),
-        (r"^Seller reported no material facts or defects\s+", "No material facts or defects "),
-        (r"^Seller reported the existence of\s+", "Existence of "),
-        (r"^Seller reported awareness of\s+", "Awareness of "),
-        (r"^Seller reported uncertainty whether\s+", "Uncertain whether "),
-        (r"^Seller answered No to awareness of\s+", "No awareness of "),
-        (r"^Home inspector did not inspect\s+", "Did not inspect "),
-        (r"^Home inspector water-tested\s+", "Water-tested "),
-        (r"^Home inspector started\s+", "Started "),
-        (r"^Home inspector checked\s+", "Checked "),
-        (r"^Pest report water-tested\s+", "Water-tested "),
-        (r"^Earthquake Risk Disclosure states seller answered Don't Know whether\s+", "Unknown whether "),
-        (r"^Earthquake Risk Disclosure states seller answered Don&#x27;t Know whether\s+", "Unknown whether "),
-        (r"^Earthquake Risk Disclosure states seller answered Dont Know whether\s+", "Unknown whether "),
-        (r"^Earthquake Risk Disclosure states seller answered Don't Know for\s+", "Unknown for "),
-        (r"^Earthquake Risk Disclosure states seller answered Don&#x27;t Know for\s+", "Unknown for "),
-        (r"^Earthquake Risk Disclosure states seller answered Dont Know for\s+", "Unknown for "),
-        (r"^Earthquake Risk Disclosure states seller answered Yes that\s+", ""),
-        (r"^Earthquake Risk Disclosure states seller answered No that\s+", "Not "),
-    ]
-    for pattern, replacement in rewrites:
-        updated = re.sub(pattern, replacement, heading, count=1, flags=re.IGNORECASE)
-        if updated != heading:
-            return sentence_case(updated)
 
-    prefixes = [
-        "Agent visual inspection",
-        "City of Fremont solar permit revision",
-        "CRS property detail",
-        "Home inspection",
-        "Home inspector",
-        "MLS remarks",
-        "MLS",
-        "NHD tax summary",
-        "NHD",
-        "Pest report",
-        "Pest work authorization",
-        "Preliminary title report",
-        "Revised pest work authorization",
-        "Seller",
-        "Solar permit copy",
-        "Solar purchase agreement",
-        "Solar questionnaire",
-        "Solar structural letter",
-        "Square Footage and Lot Size Advisory",
-        "Title company",
-    ]
-    actions = [
-        "answered",
-        "certified",
-        "classified",
-        "classifies",
-        "described",
-        "describes",
-        "discovered",
-        "found",
-        "identified",
-        "identifies",
-        "includes",
-        "indicated",
-        "lists",
-        "noted",
-        "observed",
-        "quotes",
-        "reported",
-        "reports",
-        "requires",
-        "state",
-        "stated",
-        "states",
-    ]
-    prefix_pattern = "|".join(re.escape(prefix) for prefix in prefixes)
-    action_pattern = "|".join(re.escape(action) for action in sorted(actions, key=len, reverse=True))
-    heading = re.sub(
-        rf"^(?:{prefix_pattern})\s+(?:{action_pattern})\s+(?:that\s+)?",
-        "",
-        heading,
-        count=1,
-        flags=re.IGNORECASE,
+def set_evidence_display(display: dict[str, Any] | None) -> None:
+    _EVIDENCE_DISPLAY.clear()
+    if display:
+        _EVIDENCE_DISPLAY.update(display)
+
+
+def evidence_heading(record: dict[str, Any], display: dict[str, Any] | None = None) -> str:
+    """Look up the Layer 2 heading for an evidence record.
+
+    Heading text is derived in analysis_model (`evidence_display`) so the
+    renderer holds no property-specific rewrite rules. The fallback is the
+    raw Layer 1 fact, never a hand-written string.
+    """
+    evidence_id = text(record.get("evidence_id"))
+    table = display if display is not None else _EVIDENCE_DISPLAY
+    if table:
+        heading = text((table.get(evidence_id) or {}).get("heading"))
+        if heading:
+            return heading
+    return compact_space(
+        text(record.get("normalized_fact") or record.get("raw_source_text") or evidence_id)
     )
-    heading = re.sub(r"^Preliminary title report legal description\s+", "Legal description ", heading, count=1, flags=re.IGNORECASE)
-    return sentence_case(heading)
 
 
 def classifications(record: dict[str, Any]) -> list[str]:
@@ -565,26 +492,20 @@ def evidence_refs_from_item(item: dict[str, Any]) -> list[str]:
 
 
 def summary_record_label(record: dict[str, Any]) -> str:
+    """Plain-language label for a Category Summary bullet.
+
+    Only generic, structural normalizations belong here: collapsing raw
+    inspection item numbers, and using the subcategory when Layer 1 marks the
+    record as an inspection limitation. Property-specific sentence rewrites are
+    deliberately absent — they silently stop matching on the next package.
+    """
     heading = evidence_heading(record)
     haystack = record_search_text(record)
     subcategory = text(record.get("subcategory")).lower()
     if "classifies items" in haystack and "section i" in haystack:
         return ""
-    if "past or present livestock/wildlife/insect/pest problems" in heading:
-        return "Seller reported no known pest-related problems"
     if subcategory == "inspection_limitations":
         return "Some areas could not be fully inspected"
-    rewrites = [
-        (r"^(.+?) classified as further-inspection or inaccessible items$", "Some areas could not be fully inspected"),
-        (r"^Section I itemized work totaling (.+)$", r"WDO repair work was quoted at \1"),
-        (r"^Permit cost is bid upon request$", "Permit cost was not included in the quoted WDO work"),
-        (r"^Fumigation price for main house only$", "Fumigation pricing applies to the main house only"),
-    ]
-    for pattern, replacement in rewrites:
-        updated = re.sub(pattern, replacement, heading, count=1, flags=re.IGNORECASE)
-        if updated != heading:
-            heading = updated
-            break
     heading = re.sub(r"\bitems?\s+[0-9A-Z](?:[0-9A-Z]|[,\-\s])+", "listed items ", heading)
     return one_sentence(heading)
 
@@ -595,16 +516,13 @@ def summary_record_item(record: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def summary_structured_label(value: Any) -> str:
-    rendered = text(value)
-    rendered = rendered.replace("WDO Section I", "WDO records")
-    rendered = rendered.replace("the WDO further-inspection section", "WDO follow-up inspection notes")
-    rendered = rendered.replace("WDO records record", "WDO records describe")
-    rendered = rendered.replace("WDO follow-up inspection notes also states", "WDO follow-up inspection notes also mention")
-    if "WDO completion, clearance" in rendered or "Notice of Work Completed" in rendered:
-        return "No WDO completion/clearance document was found for the quoted WDO work"
-    if "Supplemental WDO reports for further-inspection" in rendered:
-        return "Follow-up WDO reports for areas needing more inspection were not included"
-    return rendered
+    """Label for a structured item (missing info, difference, repair event).
+
+    Returns the JSON-provided description as-is. Vocabulary softening lives in
+    Layer 1's own wording; hardcoding phrase swaps for one package's WDO
+    sentences produced text that silently reverted on the next property.
+    """
+    return text(value)
 
 
 def summary_structured_item(item: dict[str, Any], key: str = "description") -> dict[str, Any] | None:
@@ -1457,14 +1375,21 @@ def render_category_section(
     return render_section(section_key, label, body)
 
 
-def render_html(data: dict[str, Any], show_empty: bool = False) -> str:
+def render_html(
+    data: dict[str, Any],
+    show_empty: bool = False,
+    analysis: dict[str, Any] | None = None,
+) -> str:
     records = data.get("evidence_records", [])
     documents = data.get("documents", [])
     documents_by_id = {str(doc.get("document_id")): doc for doc in documents}
     records_by_id = {str(record.get("evidence_id")): record for record in records}
 
-    analysis_generated = datetime.now().astimezone().isoformat(timespec="seconds")
-    analysis = build_analysis(data, generated_at=analysis_generated)
+    if analysis is None:
+        analysis = build_report_analysis(data)
+    else:
+        set_evidence_display(analysis.get("evidence_display"))
+    analysis_generated = text(analysis.get("generated_at"))
     categories_by_key = {item["key"]: item for item in analysis["categories"]}
     findings_by_section: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for finding in analysis["findings"]:
@@ -2524,17 +2449,79 @@ tr:last-child td {{ border-bottom: 0; }}
 """
 
 
+def build_report_analysis(data: dict[str, Any]) -> dict[str, Any]:
+    """Derive the Layer 2 analysis and register its presentation strings."""
+    analysis = build_analysis(
+        data, generated_at=datetime.now().astimezone().isoformat(timespec="seconds")
+    )
+    set_evidence_display(analysis.get("evidence_display"))
+    return analysis
+
+
+def analysis_document(data: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
+    """The serializable `property_analysis.json` payload.
+
+    Carries a `source` fingerprint so Layer 3 can refuse to pair this file
+    with a re-extracted `property_evidence.json` whose evidence IDs have
+    shifted — a mismatch that would otherwise fail silently.
+    """
+    metadata = data.get("extraction_metadata", {}) or {}
+    return {
+        "schema_version": analysis.get("schema_version"),
+        "generated_at": analysis.get("generated_at"),
+        "source": {
+            "schema_version": text(data.get("schema_version")),
+            "extraction_generated_at": text(metadata.get("generated_at")),
+            "evidence_record_count": len(data.get("evidence_records", []) or []),
+            "document_count": len(data.get("documents", []) or []),
+        },
+        "counts": analysis.get("counts", {}),
+        "findings": analysis.get("findings", []),
+        "key_finding_ids": analysis.get("key_finding_ids", []),
+        "categories": analysis.get("categories", []),
+        "evidence_display": analysis.get("evidence_display", {}),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("json_path", type=Path, help="Path to property_evidence.json")
     parser.add_argument("html_path", type=Path, nargs="?", help="Output HTML path")
     parser.add_argument("--show-empty", action="store_true", help="Render empty category sections")
+    parser.add_argument(
+        "--emit-analysis",
+        type=Path,
+        nargs="?",
+        const=Path("property_analysis.json"),
+        metavar="PATH",
+        help=(
+            "Also write the derived Layer 2 analysis (findings, key_finding_ids, "
+            "categories, evidence_display) as JSON. Defaults to "
+            "property_analysis.json beside the input."
+        ),
+    )
     args = parser.parse_args()
 
     data = load_json(args.json_path)
     output = args.html_path or args.json_path.with_name("property_analysis_report.html")
-    output.write_text(render_html(data, show_empty=args.show_empty), encoding="utf-8")
+
+    # One derivation feeds both artifacts, so the JSON and the HTML can never
+    # disagree about the same package.
+    analysis = build_report_analysis(data)
+    output.write_text(
+        render_html(data, show_empty=args.show_empty, analysis=analysis), encoding="utf-8"
+    )
     print(f"Wrote {output}")
+
+    if args.emit_analysis is not None:
+        analysis_path = args.emit_analysis
+        if not analysis_path.is_absolute() and analysis_path.parent == Path("."):
+            analysis_path = args.json_path.with_name(analysis_path.name)
+        analysis_path.write_text(
+            json.dumps(analysis_document(data, analysis), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        print(f"Wrote {analysis_path}")
     return 0
 
 

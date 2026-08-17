@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+*.bak
+property_analysis.json
+property_analysis_report.html

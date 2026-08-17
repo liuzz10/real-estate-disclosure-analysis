@@ -588,6 +588,86 @@ def run_self_test() -> int:
 
 # --------------------------------------------------------------------------
 
+def check_evidence_display_coverage(analysis: dict, data: dict, report: "Report") -> None:
+    """Every evidence record must have a Layer 2 heading, and headings must not
+    turn unknown / no-awareness statements into affirmative facts."""
+    display = analysis.get("evidence_display", {}) or {}
+    records = [item for item in data.get("evidence_records", []) or [] if isinstance(item, dict)]
+    missing = [
+        str(record.get("evidence_id"))
+        for record in records
+        if not str((display.get(str(record.get("evidence_id"))) or {}).get("heading", "")).strip()
+    ]
+    if missing:
+        report.errors.append(
+            f"[display-coverage] {len(missing)} evidence records have no display heading: {missing[:5]}"
+        )
+        return
+
+    hedges = ("no awareness", "unknown", "uncertain", "not aware", "did not", "could not", "no representation")
+    flipped = []
+    for record in records:
+        evidence_id = str(record.get("evidence_id"))
+        fact = str(record.get("normalized_fact") or "").lower()
+        heading = str((display.get(evidence_id) or {}).get("heading", "")).lower()
+        if any(hedge in fact for hedge in hedges) and not any(hedge in heading for hedge in hedges):
+            flipped.append(evidence_id)
+    if flipped:
+        report.errors.append(
+            f"[display-preserves-hedging] headings dropped an unknown/no-awareness qualifier: {flipped[:5]}"
+        )
+    else:
+        report.passed.append(
+            f"[display-coverage] all {len(records)} evidence records have headings that preserve hedging"
+        )
+
+
+# Property-specific literals must never be hardcoded in Layer 2 code: a rule
+# written for one disclosure package silently stops matching on the next
+# property, leaving raw attribution or — worse — rewriting a different
+# sentence that happens to look similar.
+_POLLUTION_PATTERNS = [
+    (r"\b(?:City|County|Town)\s+of\s+[A-Z][a-z]+", "a specific municipality"),
+    (r"\bGoodLeap\b|\bSunrun\b|\bTesla\b|\bSolarCity\b", "a specific vendor"),
+    # A bare 4-digit year in a string literal. Excludes CSS/unicode escapes
+    # (\2014) and hyphenated ranges.
+    (r"(?<![\\\d.])\b(?:19|20)\d{2}\b(?!\s*[-–]\s*\d)", "a specific year"),
+    (r"\$\s?\d[\d,]{2,}", "a specific dollar amount"),
+    (r"\b\d+\s+degrees\b", "a specific measurement"),
+]
+
+# Lines that legitimately mention such literals: taxonomy keywords Layer 1
+# emits, and the comments explaining why hardcoding is banned.
+_POLLUTION_ALLOW = ("#", '"""', "before 1978", "lead-based")
+
+
+def check_renderer_source_purity(report: "Report") -> None:
+    """Guard against re-introducing property-specific literals into Layer 2."""
+    root = Path(__file__).resolve().parent
+    findings: list[str] = []
+    for name in ("render_analysis_report.py", "analysis_model.py"):
+        path = root / name
+        if not path.exists():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped or any(token in stripped for token in _POLLUTION_ALLOW):
+                continue
+            for pattern, description in _POLLUTION_PATTERNS:
+                if re.search(pattern, stripped):
+                    findings.append(f"{name}:{number} hardcodes {description}: {stripped[:80]}")
+                    break
+    if findings:
+        for item in findings[:6]:
+            report.errors.append(f"[source-purity] {item}")
+    else:
+        report.passed.append(
+            "[source-purity] no property-specific literals hardcoded in the model or renderer"
+        )
+
+
+# --------------------------------------------------------------------------
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("json_path", type=Path, nargs="?", help="Path to property_evidence.json")
@@ -619,6 +699,8 @@ def main() -> int:
     check_amount_kinds_distinct(data, report)
     check_no_amount_double_counting(data, report)
     check_no_action_language(analysis, report)
+    check_evidence_display_coverage(analysis, data, report)
+    check_renderer_source_purity(report)
     if args.html:
         check_html_output(args.html, report)
 
