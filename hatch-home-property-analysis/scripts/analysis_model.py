@@ -453,11 +453,131 @@ def record_search_text(record: dict[str, Any]) -> str:
     ]
     haystack = _text(parts).lower()
     haystack += " " + " ".join(classification_values(record))
+    # A record's own attribution name is not evidence about the property: a
+    # vendor whose trade name contains a condition word would otherwise make
+    # every note that merely cites it read as that condition.
+    return strip_source_names(haystack, _record_source_names(record))
+
+
+_KEYWORD_PATTERNS: dict[str, re.Pattern[str]] = {}
+
+# Qualifiers that turn a condition word into the absence of that condition, a
+# hypothetical, or a scope statement rather than an observed finding. An
+# inspector writing "no active leaks were observed" or "the risk of valve
+# failure" has not reported a leak or a failure.
+_NEGATING_QUALIFIERS = (
+    "no ", "not ", "none ", "without ", "free of ", "absent ",
+    "risk of ", "potential ", "possibility of ", "possible ",
+    "in the event of ", "if ", "could ", "may ", "might ", "would ",
+    "prevent ", "preventing ", "protect against ", "guard against ",
+    "no testing for ", "no evidence of ", "no visible ", "no signs of ",
+    "no indications of ", "no reportable ", "no material ",
+)
+
+# Distance in characters to look back for a negating qualifier. Long enough to
+# span "no significant reportable deficiencies noted with the ..." and short
+# enough not to reach into a neighbouring clause.
+_NEGATION_WINDOW = 60
+
+
+def _is_negated_mention(haystack: str, start: int) -> bool:
+    window = haystack[max(0, start - _NEGATION_WINDOW):start]
+    # Clause boundaries stop a negation from carrying over.
+    for boundary in (";", " but ", " however ", " although ", " while "):
+        cut = window.rfind(boundary)
+        if cut != -1:
+            window = window[cut + len(boundary):]
+    return any(qualifier in window for qualifier in _NEGATING_QUALIFIERS)
+
+# Source-attribution names seen in the package currently being analysed.
+# Registered once per run by ``build_analysis`` so that a record citing a
+# vendor other than its own ``reported_by`` -- a waiver naming the inspection
+# and pest firms, a scope note naming the contractor -- is also masked.
+_PACKAGE_SOURCE_NAMES: set[str] = set()
+
+
+def register_source_names(data: dict[str, Any]) -> None:
+    _PACKAGE_SOURCE_NAMES.clear()
+    _PACKAGE_SOURCE_NAMES.update(source_name_phrases(data))
+
+
+def _record_source_names(record: dict[str, Any]) -> set[str]:
+    names = set(_PACKAGE_SOURCE_NAMES)
+    reported_by = _compact(_text(record.get("reported_by"))).lower()
+    if len(reported_by) > 3:
+        names.add(reported_by)
+    return names
+
+
+def _contains_keyword(haystack: str, keyword: str) -> bool:
+    """Match a keyword on word boundaries rather than as a bare substring.
+
+    A plain ``in`` test makes short condition words match inside unrelated
+    longer words: ``rot`` matches "GFCI protection", ``leak`` matches "no
+    active leaks were observed" only incidentally but also "leakage
+    indicators", and ``offset`` matches "offsetting". Boundary matching keeps
+    "dry rot" and "rotted" as hits while leaving "protection" alone.
+
+    Trailing inflections are still matched, so ``crack`` covers "cracked" and
+    ``leak`` covers "leaking", because the guard only applies to the letter
+    immediately before the keyword and to letters that would extend it into a
+    different stem.
+    """
+    if not keyword:
+        return False
+    pattern = _KEYWORD_PATTERNS.get(keyword)
+    if pattern is None:
+        pattern = re.compile(
+            r"(?<![a-z])" + re.escape(keyword) + r"(?:s|es|ed|ing|ted|ment)?(?![a-z])"
+        )
+        _KEYWORD_PATTERNS[keyword] = pattern
+    # An affirmative finding needs at least one mention that is not negated or
+    # hypothetical. "No active leaks were observed, and no leakage was noted"
+    # mentions leaks twice and reports none.
+    return any(not _is_negated_mention(haystack, found.start()) for found in pattern.finditer(haystack))
+
+
+def source_name_phrases(data: dict[str, Any]) -> set[str]:
+    """Organization / author names this package uses to attribute statements.
+
+    Derived from the package's own ``documents`` and ``reported_by`` values, so
+    nothing here is tied to one property or one vendor.
+    """
+    phrases: set[str] = set()
+
+    def add(value: Any) -> None:
+        text = _compact(_text(value)).lower()
+        if len(text) > 3:
+            phrases.add(text)
+
+    for document in data.get("documents", []) or []:
+        if isinstance(document, dict):
+            add(document.get("source_organization"))
+            add(document.get("author"))
+    for record in data.get("evidence_records", []) or []:
+        if isinstance(record, dict):
+            add(record.get("reported_by"))
+    return phrases
+
+
+def strip_source_names(haystack: str, phrases: Iterable[str]) -> str:
+    """Remove source-attribution names from text before keyword matching.
+
+    A vendor's trade name may itself contain a condition word -- a pest
+    company named for the organism it treats, an inspection firm named for a
+    defect it finds. Left in place, every invoice or scope note that merely
+    names the vendor would read as evidence of that condition.
+    """
+    if not haystack:
+        return haystack
+    for phrase in sorted(phrases, key=len, reverse=True):
+        if phrase and phrase in haystack:
+            haystack = haystack.replace(phrase, " ")
     return haystack
 
 
 def _matches(haystack: str, keywords: Iterable[str]) -> bool:
-    return any(keyword in haystack for keyword in keywords)
+    return any(_contains_keyword(haystack, keyword) for keyword in keywords)
 
 
 def statement_type(record: dict[str, Any]) -> str:
@@ -559,6 +679,36 @@ def is_neutral_existence_record(record: dict[str, Any]) -> bool:
     return False
 
 
+# Contexts in which a condition word names a document, a report category, a
+# rule heading, or a contract concept rather than reporting an observed
+# condition at this property. "Termite Inspection Report" is a document title;
+# "Fungus/Dryrot" in an unchecked findings table is a category label; "repair
+# or replace any defect or damage" is a contract allocation of duty.
+_NAMING_CONTEXT_PATTERNS = (
+    # Document / report titles and the lists that enumerate them.
+    r"(?:inspection|pest|wdo)\s+report\b",
+    r"\breport\s+(?:scope|categories|classifications)\b",
+    r"\blisting\s+(?:home|termite|inspection)\b",
+    # Unchecked or enumerated finding categories.
+    r"\b(?:none|any)\s+of\s+the\s+finding\s+categories\b",
+    r"\bfinding\s+categories\b",
+    r"\bcategories\s*\(",
+    # Rule / section headings carried into the excerpt.
+    r"\bs\.\s*water\s+damage\b",
+    r"\bowner'?s\s+maintenance\s+manual\b",
+    # Definitional statements about what a report does or does not cover.
+    r"\bis\s+not\s+a\s+wood\s+destroying\s+organism\b",
+    r"\boutside\s+the\s+scope\b",
+    # Contractual allocation of repair duty rather than a reported condition.
+    r"\brepair\s+or\s+replace\s+any\s+defect\b",
+    r"\bwithout\s+warranties\b",
+)
+
+
+def _is_naming_context(haystack: str) -> bool:
+    return any(re.search(pattern, haystack) for pattern in _NAMING_CONTEXT_PATTERNS)
+
+
 def concern_tier(record: dict[str, Any]) -> str:
     """Return 'material', 'notable', or 'none'.
 
@@ -577,6 +727,11 @@ def concern_tier(record: dict[str, Any]) -> str:
         return "none"
 
     haystack = record_search_text(record)
+    # A condition word used to name a document, a report category, a rule
+    # heading, or a contract term is not an observation about this property.
+    # The source's own classification still governs when it set one.
+    if not has_material_class(record) and not has_notable_class(record) and _is_naming_context(haystack):
+        return "none"
     if has_material_class(record) or _matches(haystack, MATERIAL_KEYWORDS):
         return "material"
 
@@ -738,19 +893,35 @@ def evidence_strength(
 AMOUNT_KINDS = {
     "repair_quote": "Documented repair quote",
     "historical_cost": "Historical system cost",
+    "valuation": "Valuation / price amount",
     "financing": "Loan / deed-of-trust amount",
     "tax": "Property tax",
     "hoa": "HOA amount",
+    "service_fee": "Report / service fee",
     "other": "Document-stated amount",
 }
+
+# Presentation order for amount groupings. Owned by the model so the renderer
+# never enumerates kinds itself (and therefore cannot silently drop one).
+AMOUNT_KIND_ORDER = [
+    "repair_quote",
+    "historical_cost",
+    "valuation",
+    "financing",
+    "tax",
+    "hoa",
+    "service_fee",
+    "other",
+]
 
 
 def amount_kind(item: dict[str, Any]) -> str:
     """Classify an amount by what it is, not by how large it is.
 
-    Order matters: financing and tax instruments are checked before generic
-    price/cost wording, so a "deed of trust ... purchase price" description
-    is not misread as a repair quote or historical cost.
+    Order matters: financing, tax, and valuation instruments are checked before
+    generic price/cost wording, so a "deed of trust ... purchase price" or an
+    "automated value estimate" description is not misread as a repair quote or
+    a historical cost.
     """
     amount_type = str(item.get("amount_type", "")).strip().lower()
     haystack = " ".join([
@@ -763,17 +934,38 @@ def amount_kind(item: dict[str, Any]) -> str:
     haystack = haystack.replace("_", " ").replace("-", " ")
 
     financing_keys = ["loan", "deed of trust", "deed_of_trust", "heloc", "equity line", "mortgage", "financing", "lien amount", "reconveyance"]
-    tax_keys = ["property tax", "property_tax", "tax bill", "annual tax", "supplemental tax"]
+    tax_keys = ["property tax", "property_tax", "tax bill", "annual tax", "supplemental tax", "general and special taxes", "assessed value", "assessed total value"]
     hoa_keys = ["hoa", "dues", "special assessment"]
     repair_keys = ["quote", "bid", "estimate", "work authorization", "repair", "section i", "section ii", "proposal", "remediation"]
-    historical_keys = ["historical", "original cost", "system cost", "purchase price", "paid"]
+    historical_keys = ["historical", "original cost", "system cost"]
+    # What the property, or an interest in it, is worth or is priced at. These
+    # documents speak the same words as repair estimates -- "estimate", "price"
+    # -- so they are separated out before the repair keys are consulted.
+    valuation_keys = [
+        "value estimate", "automated value", "automated valuation", "avm",
+        "valuation", "appraised value", "appraisal", "market value",
+        "list price", "listing price", "sales price", "sale price",
+        "purchase price", "asking price",
+    ]
+    # A charge for producing a report is a service fee, not the price of any
+    # corrective work. Checked before the repair keys so an inspection invoice
+    # is not counted as a repair quote just because it came from the firm that
+    # would perform the repairs.
+    service_fee_keys = ["inspection fee", "inspection charge", "report fee", "transfer fee", "document fee", "demand fee", "processing fee", "move in", "move out"]
 
     if any(key in haystack for key in financing_keys):
         return "financing"
     if any(key in haystack for key in tax_keys):
         return "tax"
+    # A sale price printed on an HOA demand is still a sale price, so valuation
+    # wording is resolved before the HOA and service-fee buckets, which would
+    # otherwise capture it by document type alone.
+    if any(key in haystack for key in valuation_keys):
+        return "valuation"
     if any(key in haystack for key in hoa_keys):
         return "hoa"
+    if any(key in haystack for key in service_fee_keys):
+        return "service_fee"
     if any(key in haystack for key in repair_keys):
         return "repair_quote"
     if any(key in haystack for key in historical_keys):
@@ -974,27 +1166,53 @@ def _meaningful_subcategory(record: dict[str, Any]) -> str:
     return "" if value.lower() in GENERIC_SUBCATEGORY_VALUES else value
 
 
+# Relationship types that place two records on the same underlying subject, so
+# clustering may merge them into one finding.
+#
+# Union-find is transitive: any type admitted here can chain records together
+# through intermediates. Only types asserting sameness of subject, event, or
+# report item belong, because A-B and B-C then imply a defensible A-C.
 LINKING_RELATIONSHIP_TYPES = {
     "same_issue",
     "same_condition",
     "same_subject",
+    "same_report_item",
     "supports",
     "supported_by",
     "follow_up_of",
     "followup_of",
-    "relates_to",
-    "related_to",
     "duplicate_of",
     "updates",
     "updated_by",
+    "supersedes",
     "repair_of",
+    "repair_for",
     "quote_for",
+    "estimate_for",
     "authorization_for",
     "completion_of",
+    "completion_for",
+    "permit_for",
+    "warranty_for",
     "clearance_for",
+    "possible_same_event",
     "contradicts",
     "differs_from",
 }
+
+# Types that only assert topical relatedness or point at another record. These
+# are real Layer 1 links and stay visible as cross-references, but they must not
+# merge findings: "relates to" is the weakest claim Layer 1 can make, and
+# chaining it transitively pulls a whole document-heavy category into one
+# cluster (HOA dues -> water assessment -> board minutes -> defect project),
+# producing a single finding whose title and status no member supports.
+CROSS_REFERENCE_RELATIONSHIP_TYPES = {
+    "related_to",
+    "relates_to",
+    "references",
+    "referenced_by",
+}
+
 
 
 def _subject_key(record: dict[str, Any]) -> str:
@@ -1007,6 +1225,41 @@ def _subject_key(record: dict[str, Any]) -> str:
     the evidence's role (professional finding vs seller statement vs context).
     """
     return record_bucket(record)
+
+
+# Upper bound on records merged into one finding by the consolidation pass.
+# Large enough that a category still reads as a handful of findings, small
+# enough that a finding's title and status remain answerable from its members.
+MAX_CONSOLIDATED_CLUSTER = 6
+
+
+def _pack_into_capped_clusters(
+    members: list[str],
+    union: "_UnionFind",
+    records_by_id: dict[str, dict[str, Any]],
+    link,
+) -> None:
+    """Merge `members` up to MAX_CONSOLIDATED_CLUSTER, respecting prior unions.
+
+    Chunking a raw id list by index does not bound cluster size: earlier passes
+    may already have unioned ids that land in different chunks, so linking each
+    chunk leaves them connected and the group grows back. Pack whole existing
+    clusters instead, and stop a bucket once it reaches the cap.
+    """
+    by_root: dict[str, list[str]] = defaultdict(list)
+    for value in members:
+        by_root[union.find(value)].append(value)
+    order = {value: index for index, value in enumerate(records_by_id)}
+    clusters = sorted(by_root.values(), key=lambda group: min(order[value] for value in group))
+
+    pending: list[str] = []
+    for cluster in clusters:
+        if pending and len(pending) + len(cluster) > MAX_CONSOLIDATED_CLUSTER:
+            link(pending)
+            pending = []
+        pending.extend(cluster)
+    if pending:
+        link(pending)
 
 
 def cluster_evidence(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
@@ -1030,7 +1283,9 @@ def cluster_evidence(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
         for other in present[1:]:
             union.union(present[0], other)
 
-    # 1. Explicit Layer 1 relationships.
+    # 1. Explicit Layer 1 relationships, restricted to types that assert the
+    #    records share a subject. Cross-reference types are skipped here and
+    #    remain available to the report as links between separate findings.
     for relationship in data.get("evidence_relationships", []) or []:
         if not isinstance(relationship, dict):
             continue
@@ -1045,6 +1300,40 @@ def cluster_evidence(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
             elif value:
                 candidates.append(value)
         link(candidates)
+
+    # 1b. Cross-reference links merge only within one section and only up to the
+    #     cluster cap. A "relates to" between two records in the same category is
+    #     usually a genuine grouping signal; what has to be prevented is the
+    #     transitive chain across sections that pulls a whole document-heavy
+    #     category into one finding. Bounding by section and by size keeps the
+    #     grouping without the runaway.
+    for relationship in data.get("evidence_relationships", []) or []:
+        if not isinstance(relationship, dict):
+            continue
+        rel_type = str(relationship.get("relationship_type") or relationship.get("type") or "").strip().lower()
+        if rel_type not in CROSS_REFERENCE_RELATIONSHIP_TYPES:
+            continue
+        candidates = []
+        for key in ("evidence_ids", "from_evidence_id", "to_evidence_id", "source_evidence_id", "target_evidence_id"):
+            value = relationship.get(key)
+            if isinstance(value, list):
+                candidates.extend(value)
+            elif value:
+                candidates.append(value)
+        present = [_text(value) for value in candidates if _text(value) in records_by_id]
+        if len(present) < 2:
+            continue
+        sections = {section_for_category(records_by_id[value].get("category")) for value in present}
+        if len(sections) > 1:
+            continue
+        if len({union.find(value) for value in present}) < 2:
+            continue
+        combined = set()
+        for value in present:
+            root = union.find(value)
+            combined.update(member for member in records_by_id if union.find(member) == root)
+        if len(combined) <= MAX_CONSOLIDATED_CLUSTER:
+            link(present)
 
     # 2. Records that a source difference puts in tension describe one subject.
     for item in data.get("source_differences", []) or []:
@@ -1070,13 +1359,17 @@ def cluster_evidence(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
         link(group)
 
     # 5. Remaining records: roll up by category + evidence role so a category
-    #    does not fragment into one finding per atomic record.
+    #    does not fragment into one finding per atomic record. Chunked for the
+    #    same reason as the consolidation pass below: a section whose records
+    #    are all one role (a document-heavy category such as HOA or title is
+    #    almost entirely "relevant_context") would otherwise become a single
+    #    finding holding the whole section.
     role_groups: dict[tuple[str, str], list[str]] = defaultdict(list)
     for evidence_id in placeless:
         record = records_by_id[evidence_id]
         role_groups[(section_for_category(record.get("category")), _subject_key(record))].append(evidence_id)
     for group in role_groups.values():
-        link(group)
+        _pack_into_capped_clusters(group, union, records_by_id, link)
 
     # 6. Final consolidation: if a category still holds many small clusters,
     #    merge its same-role clusters so the category reads as a handful of
@@ -1093,12 +1386,21 @@ def cluster_evidence(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
     for section, groups in by_section.items():
         if len(groups) <= 4:
             continue
-        merge: dict[str, list[str]] = defaultdict(list)
+        # Merge whole clusters, never individual records: re-pooling members
+        # would undo the chunking above and rebuild one section-sized finding.
+        # Clusters are appended in Layer 1 order and closed once a bucket
+        # reaches the cap, so boundaries stay stable across runs.
+        buckets: dict[str, list[list[str]]] = defaultdict(list)
         for members in groups:
             roles = Counter(_subject_key(records_by_id[m]) for m in members)
-            merge[roles.most_common(1)[0][0]].extend(members)
-        for members in merge.values():
-            link(members)
+            buckets[roles.most_common(1)[0][0]].append(members)
+        for role_clusters in buckets.values():
+            _pack_into_capped_clusters(
+                [value for members in role_clusters for value in members],
+                union,
+                records_by_id,
+                link,
+            )
 
     final: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for evidence_id, record in records_by_id.items():
@@ -1128,7 +1430,13 @@ def _cluster_status(
     notable = [record for record in records if concern_tier(record) == "notable"]
 
     conflicted = bool(ids & unresolved_ids)
-    unconfirmed = bool(ids & missing_ids) or has_missing
+    # A missing confirmation only unsettles this finding when it attaches to
+    # one of these records. `has_missing` is a section-level hint: without the
+    # id check, a gap recorded anywhere in the section would relabel every
+    # finding in it -- including clusters whose evidence is entirely favorable
+    # or neutral, which then read as "unresolved" with nothing unresolved in
+    # them.
+    unconfirmed = bool(ids & missing_ids) or (has_missing and bool(material or notable))
 
     if material:
         # A material adverse condition stays a concern even when a
@@ -1158,12 +1466,18 @@ def _cluster_title(records: list[dict[str, Any]], section_key: str) -> str:
     )
     lead = ranked[0]
 
-    # Single-record cluster: the normalized fact is the clearest title.
+    # Single-record cluster: the normalized fact is the clearest title, but a
+    # disclosure sentence carries its own attribution and hedging, which reads
+    # as a paragraph rather than a heading. Prefer the record's subject when it
+    # has one and the sentence is long.
     if len(records) == 1:
+        subject = humanize_token(_meaningful_subcategory(lead))
         fact = _compact(_text(lead.get("normalized_fact")))
-        if fact:
+        if fact and (not subject or len(fact) <= 60):
             clipped = fact if len(fact) <= 90 else fact[:89].rsplit(" ", 1)[0] + "\u2026"
             return clipped[0].upper() + clipped[1:]
+        if subject:
+            return _title_with_place(subject.title(), records, lead)
 
     # Prefer the shared subcategory when the cluster agrees on one.
     subcategories = Counter(
@@ -1175,16 +1489,30 @@ def _cluster_title(records: list[dict[str, Any]], section_key: str) -> str:
         if count >= max(2, len(records) // 3):
             topic = humanize_token(top)
 
-    # Otherwise use the lead record's own component or subcategory.
+    # Otherwise use the lead record's own component or subcategory -- but only
+    # when the lead is representative of the cluster. After consolidation a
+    # cluster can span several subjects in one section, and naming it after one
+    # member's subcategory produces a heading the other members contradict
+    # ("Water Heater Condition" over fifteen hazard-zone records). The section
+    # label is the honest name for a mixed group.
     if not topic:
-        topic = humanize_token(_meaningful_subcategory(lead)) or humanize_token(
-            (_lower_list(lead.get("component")) or [""])[0]
-        )
+        lead_subject = _meaningful_subcategory(lead)
+        shared = sum(
+            1 for record in records if _meaningful_subcategory(record) == lead_subject
+        ) if lead_subject else 0
+        if lead_subject and shared >= max(2, len(records) // 2):
+            topic = humanize_token(lead_subject)
+        elif len(records) == 1:
+            topic = humanize_token((_lower_list(lead.get("component")) or [""])[0])
     if not topic:
         topic = SECTION_LABELS.get(section_key, "Property")
 
-    # Location must come from the lead record, and only if the whole cluster
-    # shares it, so we never pair an unrelated place with the topic.
+    return _title_with_place(topic.title(), records, lead, topic)
+
+
+def _title_with_place(topic_title: str, records: list[dict[str, Any]], lead: dict[str, Any], topic: str = "") -> str:
+    """Prefix a shared location when the whole cluster agrees on one."""
+    topic = topic or topic_title
     lead_places = _lower_list(lead.get("location"))
     place = ""
     if lead_places:
@@ -1193,7 +1521,6 @@ def _cluster_title(records: list[dict[str, Any]], section_key: str) -> str:
         if shared >= max(2, len(records) // 2):
             place = humanize_token(candidate)
 
-    topic_title = topic.title()
     if place and place.lower() not in topic.lower():
         return f"{place.title()} \u2014 {topic_title}"
     return topic_title
@@ -1405,6 +1732,25 @@ def category_status(
     if not section_findings and not records:
         return STATUS_NOT_APPLICABLE
 
+    # A category can hold records while every finding citing them clusters
+    # under a different primary section. Reading only the findings would then
+    # report "no material concern identified" above evidence cards the model
+    # itself marked as concerns. Fall back to the records so the status and the
+    # cards a reader sees can never contradict each other. The same materiality
+    # gate applies, so a pile of low-materiality records still reads Notable.
+    if not section_findings:
+        material = [record for record in records if is_material_concern_record(record)]
+        if material:
+            safety = any("safety_issue" in classification_values(record) for record in material)
+            if safety or len(material) >= 3:
+                return STATUS_SIGNIFICANT
+            return STATUS_NOTABLE
+        if any(concern_tier(record) == "notable" for record in records):
+            return STATUS_NOTABLE
+        if any(is_favorable_record(record) for record in records):
+            return STATUS_FAVORABLE
+        return STATUS_NEUTRAL
+
     significant = [item for item in section_findings if item["status"] == STATUS_SIGNIFICANT]
     if significant:
         material = sum(item.get("material_evidence_count", 0) for item in significant)
@@ -1431,6 +1777,36 @@ def category_status(
     return STATUS_NEUTRAL
 
 
+def elsewhere_findings(
+    section_key: str,
+    records: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Findings in other sections that cite this section's evidence.
+
+    Clustering assigns a finding to one primary section by majority vote, so a
+    record's own category and the section its finding landed in can differ.
+    This lets a category name where its analysis actually lives.
+    """
+    ids = {_text(record.get("evidence_id")) for record in records if _text(record.get("evidence_id"))}
+    if not ids:
+        return []
+    results = []
+    for finding in findings:
+        if finding["primary_section"] == section_key:
+            continue
+        shared = ids & set(finding.get("evidence_ids", []))
+        if shared:
+            results.append({
+                "finding_id": finding["finding_id"],
+                "title": finding["title"],
+                "section": finding["primary_section"],
+                "section_label": SECTION_LABELS.get(finding["primary_section"], "Other"),
+                "shared_evidence_count": len(shared),
+            })
+    return results
+
+
 def category_phrase(status: str, findings: list[dict[str, Any]], amounts: list[dict[str, Any]]) -> str:
     """Short explanatory phrase for an overview card."""
     if status == STATUS_NOT_APPLICABLE:
@@ -1438,6 +1814,11 @@ def category_phrase(status: str, findings: list[dict[str, Any]], amounts: list[d
     count = len(findings)
     if status in {STATUS_SIGNIFICANT, STATUS_NOTABLE} and count:
         return f"{count} {'finding' if count == 1 else 'findings'}"
+    # A concern status with no finding of its own means the records here are
+    # analyzed under a finding that clustered into another section. Say so
+    # rather than falling through to "No material concern identified".
+    if status in {STATUS_SIGNIFICANT, STATUS_NOTABLE}:
+        return "Analyzed under a related category"
     if status == STATUS_UNRESOLVED:
         if any(item["missing_ids"] for item in findings):
             return "Confirmation not identified"
@@ -1616,12 +1997,37 @@ DOCUMENT_TITLE_TAILS = {
     "letter", "questionnaire", "report", "statement", "summary",
 }
 
+# Generic nouns for a *kind* of document. A package often bundles several
+# sub-documents under one title ("Solar Agreement and Miscellaneous Solar
+# Documents"), and Layer 1 then cites them by descriptive names of its own
+# ("Solar purchase agreement", "Solar structural letter", "Solar permit copy")
+# that appear in no metadata field. Matching "<topic word(s)> <document noun>"
+# resolves those without naming any specific document or property.
+DOCUMENT_KIND_NOUNS = {
+    "addendum", "advisory", "agreement", "attachment", "authorization",
+    "bid", "booklet", "certificate", "copy", "detail", "disclosure",
+    "documents", "election", "estimate", "form", "forms", "invoice",
+    "letter", "notation", "notice", "page", "permit", "proposal",
+    "questionnaire", "quote", "receipt", "records", "remarks", "report",
+    "reports", "statement", "summary", "waiver", "worksheet",
+}
+
 ATTRIBUTION_ACTIONS = {
     "answered", "certified", "classified", "classifies", "described",
-    "describes", "discovered", "disclosed", "found", "identified",
-    "identifies", "includes", "indicated", "indicates", "lists", "noted",
-    "notes", "observed", "quotes", "recorded", "records", "report",
+    "describes", "discovered", "disclosed", "explains", "found", "identified",
+    "identifies", "includes", "indicated", "indicates", "lists", "marked",
+    "noted", "notes", "observed", "quotes", "recorded", "records", "report",
     "reported", "reports", "requires", "shows", "state", "stated", "states",
+}
+
+# Inspection verbs: the source performed an action rather than merely
+# reporting one. Stripping the subject would strand the verb ("Did not
+# inspect X" reads fine, but "Water-tested X and observed leakage" loses who
+# acted), so these keep their attribution and are only sentence-cased.
+INSPECTION_ACTIONS = {
+    "checked", "did not find", "did not inspect", "could not inspect",
+    "started", "tested", "water-tested", "water tested", "inspected",
+    "measured", "opened", "operated", "ran", "verified",
 }
 
 
@@ -1675,6 +2081,46 @@ def attribution_prefixes(data: dict[str, Any]) -> list[str]:
                 if rendered.lower().endswith(" inspector"):
                     candidates.add(rendered[: -len(" inspector")] + " inspection")
 
+    # Layer 1 prose does not always reuse a document's exact title: a package
+    # titled "Property Inspection Report" is cited as "Home inspector", and
+    # "California Solar Advisory and Questionnaire" as "Solar questionnaire".
+    # Pair each leading title word with the generic document nouns so those
+    # short citation forms resolve without naming any specific document.
+    leads = {
+        candidate.split()[0]
+        for candidate in list(candidates)
+        if candidate and candidate.split() and candidate.split()[0][0].isupper()
+    }
+    modifiers = {
+        "inspector", "inspection", "records", "record", "remarks", "notes",
+        "summary", "page", "section", "addendum", "attachment",
+        "tax summary", "work authorization",
+    }
+    for lead in leads:
+        for tail in DOCUMENT_TITLE_TAILS | modifiers:
+            candidates.add(f"{lead} {tail}")
+
+    # Layer 1 also cites a document by an internal fragment of its title:
+    # "Residential Earthquake Risk Disclosure Statement" appears as
+    # "Earthquake Risk Disclosure". Add every multi-word run of each title so
+    # those citation forms resolve from the package's own metadata.
+    for document in data.get("documents", []) or []:
+        if not isinstance(document, dict):
+            continue
+        title = _compact(_text(document.get("title")))
+        words = title.split()
+        if len(words) < 2:
+            continue
+        for start in range(len(words)):
+            # A fragment must begin on a capitalized word to look like a
+            # proper-noun citation, not an arbitrary mid-sentence slice.
+            if not words[start][:1].isupper():
+                continue
+            for end in range(start + 2, len(words) + 1):
+                fragment = " ".join(words[start:end])
+                if len(fragment) >= 8:
+                    candidates.add(fragment)
+
     # Longest first so "Listing agent" wins over "Agent".
     return sorted((value for value in candidates if value), key=len, reverse=True)
 
@@ -1687,6 +2133,10 @@ _DISCLOSURE_REWRITES: list[tuple[str, str]] = [
     (r"^seller\s+reported\s+no\s+awareness\s+of\s+", "No awareness of "),
     (r"^no\s+awareness\s+of\s+", "No awareness of "),
     (r"^seller\s+answered\s+no\s+to\s+awareness\s+of\s+", "No awareness of "),
+    # Post-strip forms: once the "<Source> answered" frame is gone,
+    # "No to awareness of X" / "Yes to awareness of X" are not sentences.
+    (r"^no\s+to\s+awareness\s+of\s+", "No awareness of "),
+    (r"^yes\s+to\s+awareness\s+of\s+", "Awareness of "),
     (r"^seller\s+answered\s+don'?t\s+know\s+whether\s+", "Unknown whether "),
     (r"^seller\s+answered\s+don'?t\s+know\s+for\s+", "Unknown for "),
     (r"^answered\s+don'?t\s+know\s+whether\s+", "Unknown whether "),
@@ -1694,8 +2144,10 @@ _DISCLOSURE_REWRITES: list[tuple[str, str]] = [
     (r"^seller\s+answered\s+yes\s+that\s+", ""),
     (r"^seller\s+answered\s+no\s+that\s+", "Not "),
     (r"^seller\s+reported\s+the\s+existence\s+of\s+", "Existence of "),
+    (r"^the\s+existence\s+of\s+", "Existence of "),
     (r"^seller\s+reported\s+awareness\s+of\s+", "Awareness of "),
     (r"^seller\s+reported\s+uncertainty\s+whether\s+", "Uncertain whether "),
+    (r"^uncertainty\s+whether\s+", "Uncertain whether "),
     (r"^seller\s+reported\s+no\s+material\s+facts\s+or\s+defects\s+", "No material facts or defects "),
     (r"^did\s+not\s+inspect\s+", "Did not inspect "),
 ]
@@ -1711,15 +2163,125 @@ _RESHAPE_REWRITES: list[tuple[str, str]] = [
 ]
 
 
+# "<Topic> <document noun> <reporting verb> ..." — a self-describing citation
+# frame. Up to three leading topic words keeps this anchored to a document
+# reference rather than matching an arbitrary sentence opening.
+_GENERIC_CITATION = re.compile(
+    # Optional topic words before the document noun, matched non-greedily so a
+    # longer name-derived prefix (handled earlier) still wins. Lowercase-only
+    # continuations keep this anchored to a document reference such as
+    # "City of Oakland permit" rather than an arbitrary sentence opening.
+    r"^(?:[A-Z][\w&/-]*(?:\s+[a-z][\w&/-]*){0,3}?\s+)?"
+    r"(?:%s)\s+"
+    r"(?:%s)\s+(?:that\s+)?"
+    % (
+        "|".join(sorted(DOCUMENT_KIND_NOUNS, key=len, reverse=True)),
+        "|".join(sorted(ATTRIBUTION_ACTIONS, key=len, reverse=True)),
+    ),
+    re.IGNORECASE,
+)
+
+
+# "In the <document> item <N> the <source> answered ..." — an adverbial citation
+# frame. Layer 1 records where a form answer lives; the document and the source
+# are already shown as card tags, so the frame is redundant in the heading.
+# Built from the same taxonomy vocabulary as the other frames, so it carries no
+# property-specific literals.
+_ADVERBIAL_CITATION = re.compile(
+    r"^(?:in|per|under|on|within|according\s+to)\s+"          # locative opener
+    r"(?:the\s+|a\s+|an\s+)?"
+    r"[A-Za-z][\w&/'-]*(?:\s+[\w&/'-]+){0,7}?\s+"             # document name
+    r"(?:%s)"                                                  # document noun
+    r"(?:\s+(?:item|section|line|question|part|page|paragraph)\s+[\w.()-]+)?"
+    r"(?:\s+(?:item|section)\s+\w+)?"
+    r"[,:]?\s+"
+    r"(?:the\s+|a\s+|an\s+)?"
+    r"([\w&/'-]+(?:\s+[\w&/'-]+){0,3}?)\s+"                   # source (captured)
+    r"(?:%s)\s+(?:that\s+)?"                                   # reporting verb
+    % (
+        "|".join(sorted(DOCUMENT_KIND_NOUNS, key=len, reverse=True)),
+        "|".join(sorted(ATTRIBUTION_ACTIONS, key=len, reverse=True)),
+    ),
+    re.IGNORECASE,
+)
+
+# Clause boundaries at which a heading may be cut. Everything after the cut is
+# still available in the card's source excerpt and notes, so nothing is lost --
+# only the headline is shortened.
+_CLAUSE_BREAK = re.compile(
+    r"(?:;|\s+\u2014\s+|\s+--\s+"
+    r"|,\s+(?:and|but|or|while|whereas|although|though|which|who|with|without"
+    r"|including|noting|adding|stating|refers|answered|no\s+to|yes\s+to"
+    r"|and\s+that|that\s+the|so\s+(?:its|the))\b"
+    r"|\s+(?:and|but)\s+(?:also\s+)?(?:that|the\s+\w+\s+(?:states|stated|notes|noted|reported|reports))\b"
+    r"|\s+(?:except|other\s+than|provided\s+that|subject\s+to)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+# Target headline length. A heading is cut at the first clause boundary that
+# leaves at least the minimum, so short facts are never truncated and long
+# compound sentences lose only their trailing clauses.
+_HEADING_TARGET_WORDS = 22
+_HEADING_MIN_WORDS = 6
+
+# Qualifiers that change what a heading asserts. A cut that would drop one of
+# these is rejected, so shortening can never turn "no awareness of X" or
+# "could not be confirmed" into an affirmative fact.
+_HEDGE_MARKERS = (
+    "no awareness", "not aware", "unknown", "uncertain", "did not",
+    "could not", "was not", "were not", "no representation", "not confirmed",
+    "not tested", "not verified", "not inspected",
+)
+
+
+def _hedges_in(value: str) -> set[str]:
+    lowered = value.lower()
+    return {marker for marker in _HEDGE_MARKERS if marker in lowered}
+
+
+def _shorten_heading(heading: str) -> str:
+    """Cut an over-long heading at its first clause boundary past the target.
+
+    Only trailing clauses are dropped, and only at a punctuation or conjunction
+    boundary, so the remaining text stays a grammatical statement. A cut that
+    would drop a hedging qualifier is rejected outright.
+    """
+    if len(heading.split()) <= _HEADING_TARGET_WORDS:
+        return heading
+
+    original_hedges = _hedges_in(heading)
+
+    fallback = ""
+    for match in _CLAUSE_BREAK.finditer(heading):
+        head = heading[: match.start()].rstrip(" ,;:")
+        word_count = len(head.split())
+        if word_count < _HEADING_MIN_WORDS:
+            continue
+        # Never let a cut drop a qualifier the full sentence carried.
+        if original_hedges and not original_hedges.issubset(_hedges_in(head)):
+            continue
+        if word_count <= _HEADING_TARGET_WORDS:
+            return head
+        fallback = fallback or head
+    return fallback or heading
+
+
 def _sentence_case(value: str) -> str:
     value = value.strip()
     return value[0].upper() + value[1:] if value else value
 
 
-def evidence_display_heading(record: dict[str, Any], prefixes: list[str]) -> str:
+def evidence_display_heading(
+    record: dict[str, Any],
+    prefixes: list[str],
+    allow_shortening: bool = True,
+) -> str:
     """Concise heading: drop redundant source attribution, keep the fact.
 
     Unknown / no-awareness statements are never turned into affirmative facts.
+    Callers pass allow_shortening=False for a record whose full wording carries
+    a value that another part of the analysis depends on.
     """
     heading = _compact(
         _text(record.get("normalized_fact"))
@@ -1731,8 +2293,32 @@ def evidence_display_heading(record: dict[str, Any], prefixes: list[str]) -> str
     # Layer 1 may carry HTML-escaped apostrophes.
     heading = heading.replace("&#x27;", "'").replace("&apos;", "'").replace("\u2019", "'")
 
+    # Strip an adverbial "In the <document> item <N> the <source> answered ..."
+    # frame first: it precedes the source, so the "<Source> <verb>" rules below
+    # cannot see it. The remainder must stand alone, so a fact is never reduced
+    # to a fragment.
+    adverbial = _ADVERBIAL_CITATION.match(heading)
+    if adverbial:
+        remainder = heading[adverbial.end():].strip()
+        # The remainder must stand alone, so a fact is never cut to a fragment.
+        # Bare post-strip answers ("No to awareness of X") are normalized into
+        # sentences by the disclosure rewrites below.
+        if len(remainder.split()) >= 4:
+            heading = remainder
+
     if prefixes:
         prefix_pattern = "|".join(re.escape(prefix) for prefix in prefixes)
+        # An inspection verb describes an act, not an attribution frame:
+        # keep "Home inspector water-tested ..." intact so the actor survives.
+        inspection_pattern = "|".join(
+            re.escape(action) for action in sorted(INSPECTION_ACTIONS, key=len, reverse=True)
+        )
+        if re.match(
+            rf"^(?:{prefix_pattern})\s+(?:{inspection_pattern})\b",
+            heading,
+            flags=re.IGNORECASE,
+        ):
+            return _sentence_case(_compact(heading))
         action_pattern = "|".join(
             re.escape(action) for action in sorted(ATTRIBUTION_ACTIONS, key=len, reverse=True)
         )
@@ -1758,6 +2344,20 @@ def evidence_display_heading(record: dict[str, Any], prefixes: list[str]) -> str
                     break
             heading = reshaped or rest or heading
 
+    # Fallback: a package may bundle sub-documents that Layer 1 names itself,
+    # so the citation resolves from neither a title nor reported_by. Match the
+    # generic "<topic> <document noun> <verb>" shape instead — but only when
+    # what follows can stand alone, so a fact is never reduced to a fragment.
+    citation = _GENERIC_CITATION.match(heading)
+    if citation and not re.match(
+        rf"^(?:{'|'.join(re.escape(a) for a in sorted(INSPECTION_ACTIONS, key=len, reverse=True))})\b",
+        heading,
+        flags=re.IGNORECASE,
+    ):
+        remainder = heading[citation.end():].strip()
+        if len(remainder.split()) >= 4:
+            heading = remainder
+
     for pattern, replacement in _DISCLOSURE_REWRITES:
         updated = re.sub(pattern, replacement, heading, count=1, flags=re.IGNORECASE)
         if updated != heading:
@@ -1770,21 +2370,164 @@ def evidence_display_heading(record: dict[str, Any], prefixes: list[str]) -> str
             heading = updated
             break
 
-    return _sentence_case(_compact(heading))
+    # Stripping the leading attribution can orphan a second reporting verb
+    # ("checked X and reported all were low"). Drop the now-subjectless verb
+    # instead of leaving a dangling clause.
+    heading = re.sub(
+        r"\s+and\s+(?:also\s+)?(?:reported|stated|states|noted|notes|indicated|indicates)\s+",
+        " and ",
+        heading,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+
+    if not allow_shortening:
+        return _sentence_case(_compact(heading))
+    return _sentence_case(_compact(_shorten_heading(_compact(heading))))
 
 
-def build_evidence_display(data: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """Per-evidence presentation strings, derived from Layer 1 only."""
+# Card tone. The renderer must not re-derive this: tone is a semantic
+# judgement about the record, and a duplicate rule in the renderer would
+# eventually disagree with the model.
+TONE_CONCERN = "concern"
+TONE_ATTENTION = "attention"
+TONE_FAVORABLE = "favorable"
+TONE_CONTEXT = "context"
+TONE_MIXED = "mixed"
+
+TONE_LABELS = {
+    TONE_CONCERN: "Issue",
+    TONE_ATTENTION: "Note",
+    TONE_FAVORABLE: "Favorable",
+    TONE_CONTEXT: "Context",
+    TONE_MIXED: "Mixed",
+}
+
+
+def evidence_tone(record: dict[str, Any]) -> str:
+    """Map a record's concern tier to a card tone.
+
+    `notable` gets its own tone rather than sharing `concern`. Collapsing the
+    two labelled a lesser observation — an age statement, a source-flagged
+    "further inspection" priority — as `Issue`, which reads as a defect the
+    documents never established.
+    """
+    tier = concern_tier(record)
+    if tier == "material":
+        return TONE_CONCERN
+    if tier == "notable":
+        return TONE_ATTENTION
+    if is_favorable_record(record):
+        return TONE_FAVORABLE
+    return TONE_CONTEXT
+
+
+def group_tone(tones: Iterable[str]) -> str:
+    """Roll per-record tones up to one group badge.
+
+    A group holding both a concern and something favorable reads as mixed; a
+    group whose strongest note is `attention` says so rather than claiming an
+    issue it does not contain.
+    """
+    present = set(tones)
+    has_concern = TONE_CONCERN in present
+    has_attention = TONE_ATTENTION in present
+    has_favorable = TONE_FAVORABLE in present
+    if (has_concern or has_attention) and has_favorable:
+        return TONE_MIXED
+    if has_concern:
+        return TONE_CONCERN
+    if has_attention:
+        return TONE_ATTENTION
+    if has_favorable:
+        return TONE_FAVORABLE
+    return TONE_CONTEXT
+
+
+def difference_cited_evidence_ids(data: dict[str, Any]) -> set[str]:
+    """Evidence records a source difference rests on.
+
+    A difference is a claim that two sources state different values, so the
+    stated value must survive in the heading. Shortening is therefore suppressed
+    for these records: a cut that removed the differing figure would leave the
+    two headings reading as though they agreed.
+    """
+    ids: set[str] = set()
+    for item in data.get("source_differences", []) or []:
+        if not isinstance(item, dict):
+            continue
+        for evidence_id in item.get("evidence_ids", []) or []:
+            value = _text(evidence_id)
+            if value:
+                ids.add(value)
+    return ids
+
+
+def build_evidence_display(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per-evidence presentation values, derived from Layer 1 only.
+
+    Everything needed to draw an evidence card without making a semantic
+    judgement in the renderer: heading, card tone, summary bucket, the
+    repair-recommendation flag, and the report section.
+    """
     prefixes = attribution_prefixes(data)
-    display: dict[str, dict[str, str]] = {}
+    protected = difference_cited_evidence_ids(data)
+    display: dict[str, dict[str, Any]] = {}
     for record in data.get("evidence_records", []) or []:
         if not isinstance(record, dict):
             continue
         evidence_id = _text(record.get("evidence_id"))
         if not evidence_id:
             continue
-        display[evidence_id] = {"heading": evidence_display_heading(record, prefixes)}
+        tone = evidence_tone(record)
+        display[evidence_id] = {
+            "heading": evidence_display_heading(
+                record, prefixes, allow_shortening=evidence_id not in protected
+            ),
+            "tone": tone,
+            "tone_label": TONE_LABELS[tone],
+            "bucket": record_bucket(record),
+            "repair_recommended": has_repair_recommendation(record),
+            "section": section_for_category(record.get("category")),
+            "concern_tier": concern_tier(record),
+        }
     return display
+
+
+def build_amount_display(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per-amount presentation values: what kind of money each figure is.
+
+    Keeps a repair quote, a historical system cost, a loan amount, and a tax
+    visibly distinct so nothing implies they are all current buyer costs.
+    """
+    display: dict[str, dict[str, Any]] = {}
+    for item in data.get("quoted_amounts", []) or []:
+        if not isinstance(item, dict):
+            continue
+        amount_id = _text(item.get("amount_id"))
+        if not amount_id:
+            continue
+        display[amount_id] = {
+            "kind": amount_kind(item),
+            "kind_label": amount_kind_label(item),
+            "is_itemized": is_itemized_amount(item),
+            "section": section_for_category(item.get("category")),
+        }
+    return display
+
+
+def build_section_index() -> dict[str, Any]:
+    """The fixed report taxonomy, emitted so consumers need not restate it.
+
+    Section order, labels, and the Layer 1 category mapping belong to the
+    skill rather than to any one package.
+    """
+    return {
+        "order": list(SECTION_ORDER),
+        "labels": dict(SECTION_LABELS),
+        "physical": sorted(PHYSICAL_SECTIONS),
+        "category_to_section": dict(CATEGORY_TO_SECTION),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -1792,6 +2535,9 @@ def build_evidence_display(data: dict[str, Any]) -> dict[str, dict[str, str]]:
 # --------------------------------------------------------------------------
 
 def build_analysis(data: dict[str, Any], generated_at: str = "") -> dict[str, Any]:
+    # Must run before any classification: masking source-attribution names
+    # depends on the package metadata, and every concern_tier call reads it.
+    register_source_names(data)
     findings = build_findings(data)
     findings_by_section: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for finding in findings:
@@ -1834,6 +2580,11 @@ def build_analysis(data: dict[str, Any], generated_at: str = "") -> dict[str, An
             "repair_cost_display": repair_signal_display(signal, section_amounts) if signal != SIGNAL_NOT_APPLICABLE else "Not applicable",
             "evidence_strength": evidence_strength(section_records) if section_records else STRENGTH_LIMITED,
             "finding_ids": [item["finding_id"] for item in section_findings],
+            # Findings elsewhere that cite this category's records. When a
+            # category has records but no finding of its own, this is where its
+            # analysis actually lives, and the report must be able to point
+            # the reader there instead of looking empty.
+            "analyzed_in": elsewhere_findings(section_key, section_records, findings),
             "headline_amount": headline_amount(section_amounts),
         })
 
@@ -1854,6 +2605,8 @@ def build_analysis(data: dict[str, Any], generated_at: str = "") -> dict[str, An
         "key_finding_ids": [item["finding_id"] for item in key_findings(findings)],
         "categories": categories,
         "evidence_display": build_evidence_display(data),
+        "amount_display": build_amount_display(data),
+        "section_index": build_section_index(),
         "open_questions": open_questions(data),
         "cross_document_differences": cross_document_differences(data),
     }

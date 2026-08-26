@@ -194,6 +194,40 @@
             { "type": "integer", "minimum": 1 },
             { "const": "none" }
           ]
+        },
+        "extraction_method": {
+          "description": "How this citation's value was obtained, when it was not read from the document's text layer. Omit for ordinary text extraction. 'vector_checkbox' means a form checkbox state was recovered from checkbox geometry after the PDF was flattened and its AcroForm field values were lost.",
+          "enum": ["text", "vector_checkbox", "form_field", "ocr"]
+        },
+        "mark_geometry": {
+          "description": "Geometry supporting a non-text extraction, so the decision can be re-checked against the page. Coordinates are PDF user-space points on the cited page.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mark", "box"],
+          "properties": {
+            "mark": {
+              "description": "Centre point of the drawn mark as [x, y].",
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "type": "number" }
+            },
+            "box": {
+              "description": "Bounding box of the checkbox containing the mark as [x0, x1, top, bottom].",
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number" }
+            },
+            "option_label": {
+              "description": "Verbatim option text this box belongs to, such as the Yes/No header aligned with the box.",
+              "$ref": "#/$defs/string_or_none"
+            },
+            "row_label": {
+              "description": "Verbatim row text the box was matched to, used to confirm the box was attributed to the right question.",
+              "$ref": "#/$defs/string_or_none"
+            }
+          }
         }
       }
     },

@@ -55,7 +55,13 @@ python3 scripts/render_analysis_report.py /path/to/property_evidence.json report
 
 ## The Layer 2 Analysis Artifact
 
-`--emit-analysis` writes `property_analysis.json` (schema `2.0`) beside the input unless a path is given. It holds `findings`, `key_finding_ids`, `categories`, `evidence_display`, `counts`, and a `source` fingerprint.
+`--emit-analysis` writes `property_analysis.json` (schema `2.0`) beside the input unless a path is given. It carries the analysis and everything needed to present it:
+
+- `findings`, `key_finding_ids`, `categories`, `property_synthesis`, `open_questions`, `cross_document_differences`, `counts`
+- `evidence_display` — per evidence record: `heading`, `tone`, `tone_label`, `bucket`, `repair_recommended`, `section`, `concern_tier`
+- `amount_display` — per amount: `kind`, `kind_label`, `is_itemized`, `section`
+- `section_index` — the fixed taxonomy: section `order`, `labels`, `physical` sections, and `category_to_section`
+- `source` — a fingerprint of the Layer 1 input
 
 Both artifacts come from one `build_analysis()` call in a single run, so the JSON and the HTML can never disagree about the same package. Do not add a separate command that renders HTML from a previously written JSON.
 
@@ -69,9 +75,21 @@ When findings are wrong, fix `scripts/analysis_model.py` and regenerate. Never h
 
 Layer 2 separates semantics from presentation. Keep them separate.
 
-- `scripts/analysis_model.py` derives the analysis: findings, category rollups, statuses, repair/cost signals, evidence strength, open questions, cross-document differences, the property-level synthesis, and `evidence_display`. It contains no HTML.
-- `scripts/render_analysis_report.py` renders HTML from that model.
+- `scripts/analysis_model.py` derives the analysis: findings, category rollups, statuses, repair/cost signals, evidence strength, open questions, cross-document differences, the property-level synthesis, and the presentation tables. It contains no HTML.
+- `scripts/render_analysis_report.py` renders HTML from the two JSON inputs plus its own fixed constants.
 - `scripts/validate_analysis.py` enforces the Layer 2 invariants.
+
+### The renderer contract
+
+The renderer draws the report from three inputs and nothing else:
+
+1. Layer 1 `property_evidence.json` — factual content: normalized facts, source excerpts, citations, dates, amounts.
+2. The Layer 2 analysis — every judgement: status, tone, bucket, strength, signals, headings, section assignment.
+3. Its own constants — the fixed report scaffolding: section order, `REPORT_GUIDE_CARDS`, status legend, CSS, tone-to-CSS-class maps.
+
+**The renderer decides nothing about the property.** It must not call the model's classification helpers — `concern_tier`, `is_favorable_record`, `record_bucket`, `has_repair_recommendation`, `amount_kind`, `evidence_tone`, `evidence_display_heading`, `attribution_prefixes` — and instead reads `evidence_display`, `amount_display`, and `section_index`. A second copy of a semantic rule in the renderer would eventually disagree with the emitted JSON, and the report and the artifact would describe the same package differently. `validate_analysis.py` enforces this as `[renderer-no-semantics]`.
+
+Mapping a tone to a CSS class is presentation and belongs in the renderer. Deciding which tone a record has is semantics and belongs in the model.
 
 `evidence_display` holds the buyer-facing heading for each evidence record, with redundant source attribution removed. Attribution prefixes are derived from the package's own `documents` titles/types and `reported_by` values — never hardcoded — so headings generalize to the next property.
 
@@ -107,6 +125,8 @@ Every finding and category carries exactly one status: `significant_concern`, `n
 Finding status comes from `_cluster_status()`: a material adverse condition is `significant_concern` even when a confirmation is missing; otherwise a conflict or missing confirmation is `unresolved`, then `notable`, then `favorable`, then `neutral_context`.
 
 Category status is **not** the maximum of its findings. `category_status()` applies a materiality gate: a category holding `significant_concern` findings stays `significant_concern` only when the evidence is safety-related, priced, or carries enough material records; otherwise it reads `notable`. Without this gate a thorough inspection report turns every system red and the report reads as alarmist.
+
+A category can hold evidence records while every finding citing them clusters under a different `primary_section`. Reading only the findings would then print "No material concern identified" above evidence cards the model itself marked as concerns, so `category_status()` falls back to the records when the category has no finding of its own, applying the same materiality gate. `categories[].analyzed_in` names the findings elsewhere that cite those records, and the report points the reader there instead of looking empty.
 
 `evidence_strength` is `mixed` whenever a material source difference is present — that check precedes the score-based `strong` / `moderate` / `limited` determination.
 
@@ -145,17 +165,19 @@ Do not:
 
 ## Report Structure
 
-Render sections in this order: Property Metadata, Key Findings, Property Quality Overview, Open Questions / Unresolved Information, Cross-Document Differences, How To Read This Report, category sections, then Report Details. Move generation timestamps out of the header into Report Details; the header may state counts such as documents analyzed, evidence records, and analytical findings.
+Render sections in this order: Property Metadata, How To Read This Report, Key Findings, Property Quality Overview, Open Questions / Unresolved Information, Cross-Document Differences, category sections, then Report Details. Move generation timestamps out of the header into Report Details; the header may state counts such as documents analyzed, evidence records, and analytical findings.
 
-Immediately after Property Metadata, render **Key Findings** as the main first-pass buyer summary: roughly 3-8 findings, preferring `significant_concern` and `unresolved`, then `notable`. Each shows a buyer-readable title, a 1-2 sentence summary, status, affected categories, evidence strength, a repair/financial signal when relevant, and evidence references.
+Immediately after Property Metadata, render a concise **How To Read This Report** section so a first-time reader learns the vocabulary before meeting any finding. Keep only the explanations readers need: status colors, finding counts versus supporting evidence counts, evidence strength labels, repair/cost signal meaning, certainty vs confidence, source differences, open questions, and amount kinds. Explain briefly that subcategory badges summarize the evidence mix inside the group. Omit long evidence-type or tag glossaries unless the user asks for them. State clearly that status and colors are reading aids describing the documents, not a property rating, recommendation, or legal conclusion.
+
+After How To Read This Report, render **Key Findings** as the main first-pass buyer summary: roughly 3-8 findings, preferring `significant_concern` and `unresolved`, then `notable`. Each shows a buyer-readable title, a 1-2 sentence summary, status, affected categories, evidence strength, a repair/financial signal when relevant, and evidence references.
 
 After the overview, render **Open Questions / Unresolved Information** describing what the documents do not establish, and **Cross-Document Differences** surfacing only material source disagreements. Both stay descriptive and never assign follow-up.
 
-Add a **Property Quality Overview** section immediately after Key Findings. It should provide a high-level overview for every rendered category section using a house-style map. Each node shows the category name, its analytical status label, and either a distinct finding count or a short explanatory phrase; a document-stated quoted-work amount may appear as an extra line. Node color reflects analytical status, never a raw count of concern evidence records: Significant Concern is strong red, Notable is amber, Unresolved is a distinct purple/blue-gray, Favorable is green, Neutral / Context is white/gray, and N/A is neutral gray. Include a compact status legend. Roof / Attic and Solar stay associated with the roof. Use only the node's background and border color for the default state; do not add a colored left-side stripe. Place physical house systems inside/on the house and external/document-context categories such as HOA, Natural Hazards / Environmental, Title / Liens / Taxes, Permits / Renovations, Property Identity / MLS, and Other outside the house. Treat this as a reading index and evidence summary, not a recommendation, risk rating, or legal conclusion.
+Add a **Property Quality Overview** section immediately after Key Findings. It should provide a high-level overview for every rendered category section using a house-style map. Each node shows the category name, its analytical status label, and either a distinct finding count or a short explanatory phrase; a document-stated quoted-work amount may appear as an extra line. Node color reflects analytical status, never a raw count of concern evidence records: Significant Concern is strong red, Notable is a pale clay/terracotta step down from that red, Unresolved is a distinct purple/blue-gray, Favorable is green, Neutral / Context is white/gray, and N/A is neutral gray. Yellow/amber is reserved for repair and cost evidence and must never be used for an analytical status. Note that finding cards themselves carry no status tint — status colour lives on badges, dots, and these overview nodes. Include a compact status legend. Roof / Attic and Solar stay associated with the roof. Use only the node's background and border color for the default state; do not add a colored left-side stripe. Place physical house systems inside/on the house and external/document-context categories such as HOA, Natural Hazards / Environmental, Title / Liens / Taxes, Permits / Renovations, Property Identity / MLS, and Other outside the house. Treat this as a reading index and evidence summary, not a recommendation, risk rating, or legal conclusion.
 
-Add a concise **How To Read This Report** section after Cross-Document Differences. Keep only the explanations readers need: status colors, finding counts versus supporting evidence counts, evidence strength labels, repair/cost signal meaning, certainty vs confidence, source differences, open questions, and amount kinds. Explain briefly that subcategory badges summarize the evidence mix inside the group. Omit long evidence-type or tag glossaries unless the user asks for them. State clearly that status and colors are reading aids describing the documents, not a property rating, recommendation, or legal conclusion.
+Add a concise **How To Read This Report** section immediately after Property Metadata, before Key Findings. See the section-order paragraph above for its contents.
 
-Add a left-side section directory / table of contents for HTML reports. It should include Property Metadata, Key Findings, Property Quality Overview, Open Questions / Unresolved Information, Cross-Document Differences, How To Read This Report, each rendered category section, and Report Details, and each entry should link to that section anchor. For category entries, show a small status dot colored by analytical status. Do not show red numeric issue-count badges. On narrow screens, render the directory as a compact top navigation instead of a left column.
+Add a left-side section directory / table of contents for HTML reports. It should include Property Metadata, How To Read This Report, Key Findings, Property Quality Overview, Open Questions / Unresolved Information, Cross-Document Differences, each rendered category section, and Report Details, and each entry should link to that section anchor. For category entries, show a small status dot colored by analytical status. Do not show red numeric issue-count badges. On narrow screens, render the directory as a compact top navigation instead of a left column.
 
 Do not display generation timestamps prominently in the header. Put `Evidence data generated` from Layer 1 `extraction_metadata.generated_at` and `Analysis generated` from the Layer 2 render time in the final `Report Details` section.
 
@@ -166,7 +188,7 @@ Each category section starts with a short **Category Summary** before evidence d
 Before the Category Summary, render a compact status strip without an extra heading. Do not use star ratings or `n/5` scores anywhere in the buyer-facing report; a display such as `Foundation 1/5` wrongly implies that an engineer objectively rated the foundation. The strip shows:
 
 - `Status` as one analytical status label
-- `Findings` as the count of distinct Layer 2 findings, with a secondary `n supporting evidence records` label
+- `Findings` as the count of distinct Layer 2 findings, with a secondary `n supporting evidence` label
 - `Evidence Strength` as a label — `strong`, `moderate`, `limited`, or `mixed` — never stars
 - `Repair / Cost Evidence` as the `repair_cost_signal` value with a document-stated amount when present, such as `Quoted — $19,040`
 
@@ -181,20 +203,21 @@ Use this section pattern:
 1. Status strip
 2. Category Summary
 3. Findings
-4. Evidence
-5. Related Repair Events
-6. Explicit Financial Amounts
-7. System Components
-8. Source Differences
-9. Missing Information
+4. Related Repair Events
+5. Explicit Financial Amounts
+6. System Components
+7. Source Differences
+8. Missing Information
+
+Detailed evidence lives inside each finding, not in a separate Evidence subsection. A standalone Evidence subsection would repeat the same cards the findings already expose, so the reader appears to face the same records twice. Render an Evidence grid only as a fallback, when a category holds evidence records but no finding lists it as `primary_section` — otherwise that category would show a status strip and summary with nothing behind them. In that fallback, lead with a short cross-reference from `categories[].analyzed_in` naming the finding elsewhere that analyzes those records, and link to it. Never remove detailed evidence from the HTML: every Layer 1 record must remain reachable somewhere in the report.
 
 Category Summary uses semantically accurate group labels — `Professional Findings`, `Documented Findings`, `Seller-Reported Information`, `Favorable Evidence`, `Relevant Context`, `Documented Repair / Cost Evidence`, `Unresolved Information`, `Source Differences` — and omits any group with no content. Do not use `Looks okay`, `Problems noted`, `Repair or money signals`, or `Other context`. Synthesize rather than concatenating the first few evidence records.
 
-Present detailed evidence as a collapsible drill-down per finding using `<details>` / `<summary>`, showing the contributing source types and supporting-record count with a `View Evidence` affordance. Never remove detailed evidence from the HTML.
+Present detailed evidence as a collapsible drill-down per finding using `<details>` / `<summary>`, showing the contributing source types and the supporting-evidence count. Buyer-facing labels say `n supporting evidence` — "evidence" is a mass noun, so never render `evidences` or `n supporting records`. Inside a category section this drill-down is the primary path to evidence, so render it open by default; in Key Findings, where the same finding reappears in its own category, render it closed. Never remove detailed evidence from the HTML.
 
-Within the Evidence subsection, group cards by `subcategory` when records in that category section have meaningful subcategory values. Keep the existing ungrouped card grid for sections where no evidence records have a meaningful subcategory. This grouping is a readability aid only; it must not change, rewrite, or reclassify the JSON evidence.
+Within a fallback Evidence grid, group cards by `subcategory` when records in that category section have meaningful subcategory values. Keep the ungrouped card grid for sections where no evidence records have a meaningful subcategory. This grouping is a readability aid only; it must not change, rewrite, or reclassify the JSON evidence.
 
-Render subcategory groups with a clear group header that includes the subcategory label, record count, and a muted Issue/Favorable/Context/Mixed badge derived from the contained evidence cards. Do not render a separate group-level summary under subcategory headers; keep summary language in the category-level Category Summary and keep factual detail in the evidence cards.
+Render subcategory groups with a clear group header that includes the subcategory label, record count, and a muted Issue/Note/Favorable/Context/Mixed badge derived from the contained evidence cards. Do not render a separate group-level summary under subcategory headers; keep summary language in the category-level Category Summary and keep factual detail in the evidence cards.
 
 Use whitespace, spacing, and group rhythm to express evidence grouping. Avoid horizontal divider lines inside the Evidence subsection or inside evidence cards unless a table requires grid lines.
 
@@ -254,7 +277,7 @@ Avoid advisory phrasing:
 
 `scripts/validate_analysis.py` enforces: every Key Finding references supporting Layer 1 evidence; finding evidence, repair, and amount IDs all exist; finding counts are finding counts rather than evidence-record counts; `not_applicable` is never rendered as favorable; seller `no awareness` alone never creates a favorable finding; neutral existence facts never create concern findings; unresolved findings identify a real discrepancy or missing confirmation; no generated text contains buyer-action language; quoted and historical amounts stay distinct; and no amount is double-counted against a parent total.
 
-It also enforces that every evidence record has a display heading (`[display-coverage]`); that headings never drop an unknown / no-awareness qualifier, so a hedged statement is not rewritten into an affirmative fact (`[display-preserves-hedging]`); and that neither the model nor the renderer hardcodes a property-specific literal (`[source-purity]`).
+It also enforces that every evidence record has a display heading (`[display-coverage]`); that headings never drop an unknown / no-awareness qualifier, so a hedged statement is not rewritten into an affirmative fact (`[display-preserves-hedging]`); that the presentation tables cover every record and amount the renderer will draw (`[display-tables]`); that the renderer makes no classification of its own (`[renderer-no-semantics]`); and that neither the model nor the renderer hardcodes a property-specific literal (`[source-purity]`).
 
 Run `python3 scripts/validate_analysis.py --self-test` to check the guards themselves.
 
@@ -265,6 +288,8 @@ Run `python3 scripts/validate_analysis.py --self-test` to check the guards thems
 No Layer 2 script may hardcode a property-specific literal — a city, a vendor, a dollar amount, a year, or a whole sentence copied from one disclosure package. Such a rule silently stops matching on the next property, leaving raw attribution in the report, and can rewrite a different sentence that merely looks similar. Derive presentation text from Layer 1 fields plus domain-generic patterns. `validate_analysis.py` enforces this as `[source-purity]`.
 
 Keep reusable fixed report copy, such as `How To Read This Report`, in renderer constants such as `REPORT_GUIDE_CARDS`; use rendering helpers to turn those constants into HTML. Copy that describes the report itself is not property content and belongs in the renderer. Copy that describes the property belongs in the model, surfaced through the analysis.
+
+When adding a value the renderer needs about a record — a tone, a badge, a grouping key — derive it in `analysis_model.py` and add it to the relevant presentation table. Do not compute it in the renderer, even when the rule looks trivial.
 
 When changing heading or summary wording, regenerate the fixture report and diff it against the previous output. A change should touch only the records it was meant to touch.
 

@@ -4,3 +4,4 @@ __pycache__/
 *.bak
 property_analysis.json
 property_analysis_report.html
+disclosures/

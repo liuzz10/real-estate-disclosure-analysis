@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -16,6 +16,7 @@ from analysis_model import (  # noqa: F401  (shared Layer 2 analysis semantics)
     ALL_REPAIR_SIGNALS,
     ALL_STATUSES,
     ALL_STRENGTHS,
+    AMOUNT_KIND_ORDER,
     CATEGORY_TO_SECTION,
     DEFAULT_SECTION,
     DOCUMENTED_TYPES,
@@ -55,8 +56,16 @@ from analysis_model import (  # noqa: F401  (shared Layer 2 analysis semantics)
     is_professional,
     is_seller_no_awareness,
     is_seller_report,
+    TONE_ATTENTION,
+    TONE_CONCERN,
+    TONE_CONTEXT,
+    TONE_FAVORABLE,
+    TONE_LABELS,
+    TONE_MIXED,
+    group_tone,
     record_bucket,
     record_search_text,
+    section_for_category as _section_for_category,
     repair_signal_label,
     section_for_category,
     statement_type,
@@ -72,15 +81,6 @@ EXTERNAL_RECORD_SECTIONS = {
     "hoa",
     "property_identity_mls",
 }
-
-BUCKET_LABELS: list[tuple[str, str]] = [
-    ("professional_findings", "Professional Findings"),
-    ("documented_findings", "Documented Findings"),
-    ("seller_reported", "Seller-Reported Information"),
-    ("favorable_evidence", "Favorable Evidence"),
-    ("relevant_context", "Relevant Context"),
-]
-
 
 ACRONYM_LABELS = {
     "Adu": "ADU",
@@ -121,16 +121,17 @@ REPORT_GUIDE_CARDS: list[dict[str, Any]] = [
             {"label": "Neutral / Context", "text": "factual description without positive or negative implication.", "swatch": "swatch-neutral"},
             {"label": "N/A", "text": "the category does not apply to this property.", "swatch": "swatch-na"},
         ],
-        "note": "Status describes the documents, not a property rating or inspection score.",
+        "note": "Status describes the documents, not a property rating or inspection score. Status is shown by the badge on each finding; finding cards themselves are a uniform neutral surface. Yellow is not a status: it marks repair / cost evidence, which can appear at any status.",
     },
     {
         "title": "Findings And Counts",
         "lines": [
             {"label": "Finding", "text": "one underlying subject, grouped from related evidence records."},
             {"label": "Findings count", "text": "counts distinct findings, not evidence records."},
-            {"label": "Supporting records", "text": "how many atomic Layer 1 records back that finding."},
+            {"label": "Supporting evidence", "text": "how many atomic Layer 1 records back that finding."},
             {"label": "Evidence Strength", "text": "strong, moderate, limited, or mixed source support."},
-            {"label": "Repair / Cost Evidence", "text": "what the documents establish about repair status, such as quoted or authorized."},
+            {"label": "Repair / Cost Evidence", "text": "what the documents establish about repair status, such as quoted or authorized.", "swatch": "swatch-repair"},
+            {"label": "Repair Recommended", "text": "a source recommended repair for that specific record.", "swatch": "swatch-repair"},
         ],
         "note": "A category with many small records is not automatically worse than one with a single material finding.",
     },
@@ -217,7 +218,15 @@ def money(amount: Any, currency: str = "USD") -> str:
 
 
 def section_for_category(category: Any) -> str:
-    return CATEGORY_TO_SECTION.get(str(category or "other"), DEFAULT_SECTION)
+    """Map a Layer 1 category to a report section.
+
+    Prefers the analysis `section_index` so the renderer and the emitted JSON
+    can never disagree; falls back to the shared taxonomy import.
+    """
+    mapping = _SECTION_INDEX.get("category_to_section") if _SECTION_INDEX else None
+    if mapping:
+        return mapping.get(str(category or "").strip().lower(), DEFAULT_SECTION)
+    return _section_for_category(category)
 
 
 def source_label(source: dict[str, Any]) -> str:
@@ -336,16 +345,45 @@ def sentence_case(value: str) -> str:
     return value[0].upper() + value[1:]
 
 
-# Layer 2 presentation strings for the package being rendered, populated once
-# per render from `analysis["evidence_display"]`. Held module-level so heading
-# lookups do not have to be threaded through every nested render helper.
+# Layer 2 presentation tables for the package being rendered, populated once
+# per render from the analysis. Held module-level so lookups need not be
+# threaded through every nested render helper.
+#
+# The renderer reads these; it never re-derives what they contain. Tone,
+# bucket, repair flag, amount kind, and section assignment are semantic
+# judgements that belong to analysis_model, and a second implementation here
+# would eventually disagree with the JSON and the HTML would drift apart.
 _EVIDENCE_DISPLAY: dict[str, Any] = {}
+_AMOUNT_DISPLAY: dict[str, Any] = {}
+_SECTION_INDEX: dict[str, Any] = {}
+
+
+def set_display_tables(analysis: dict[str, Any] | None) -> None:
+    for table, key in (
+        (_EVIDENCE_DISPLAY, "evidence_display"),
+        (_AMOUNT_DISPLAY, "amount_display"),
+        (_SECTION_INDEX, "section_index"),
+    ):
+        table.clear()
+        if analysis:
+            table.update(analysis.get(key) or {})
 
 
 def set_evidence_display(display: dict[str, Any] | None) -> None:
+    """Back-compat shim for callers that only have the evidence table."""
     _EVIDENCE_DISPLAY.clear()
     if display:
         _EVIDENCE_DISPLAY.update(display)
+
+
+def evidence_view(record: dict[str, Any]) -> dict[str, Any]:
+    """The analysis-derived presentation values for one evidence record."""
+    return _EVIDENCE_DISPLAY.get(text(record.get("evidence_id"))) or {}
+
+
+def amount_view(item: dict[str, Any]) -> dict[str, Any]:
+    """The analysis-derived presentation values for one amount."""
+    return _AMOUNT_DISPLAY.get(text(item.get("amount_id"))) or {}
 
 
 def evidence_heading(record: dict[str, Any], display: dict[str, Any] | None = None) -> str:
@@ -438,7 +476,8 @@ def record_search_text(record: dict[str, Any]) -> str:
 
 
 def is_concern_record(record: dict[str, Any]) -> bool:
-    return concern_tier(record) != "none"
+    """Read the analysis verdict; never re-classify the record here."""
+    return record_tone(record) == TONE_CONCERN
 
 
 def one_sentence(value: Any, max_len: int | None = None) -> str:
@@ -453,7 +492,13 @@ def one_sentence(value: Any, max_len: int | None = None) -> str:
     return f"{clipped}..."
 
 
-def summary_refs(refs: list[str], max_refs: int = 4) -> str:
+def summary_refs(refs: list[str]) -> str:
+    """Render every evidence reference a statement cites.
+
+    Deliberately uncapped: a citation list that silently drops references
+    breaks source traceability, which is the point of showing IDs at all. The
+    chips flow inline and wrap, so any number of them lays out safely.
+    """
     clean_refs = []
     seen = set()
     for ref in refs:
@@ -464,13 +509,10 @@ def summary_refs(refs: list[str], max_refs: int = 4) -> str:
         clean_refs.append(ref_text)
     if not clean_refs:
         return ""
-    shown = clean_refs[:max_refs]
     links = "".join(
         f"<a class=\"summary-ref\" href=\"#evidence-{escape(ref)}\">{escape(ref)}</a>"
-        for ref in shown
+        for ref in clean_refs
     )
-    if len(clean_refs) > len(shown):
-        links += f"<span class=\"summary-ref summary-ref-more\">+{len(clean_refs) - len(shown)}</span>"
     return f"<sup class=\"summary-refs\" aria-label=\"Evidence references\">{links}</sup>"
 
 
@@ -489,72 +531,6 @@ def evidence_refs_from_item(item: dict[str, Any]) -> list[str]:
             raw_refs = [raw_refs]
         refs.extend(text(ref) for ref in raw_refs if text(ref).upper().startswith("EV-"))
     return refs
-
-
-def summary_record_label(record: dict[str, Any]) -> str:
-    """Plain-language label for a Category Summary bullet.
-
-    Only generic, structural normalizations belong here: collapsing raw
-    inspection item numbers, and using the subcategory when Layer 1 marks the
-    record as an inspection limitation. Property-specific sentence rewrites are
-    deliberately absent — they silently stop matching on the next package.
-    """
-    heading = evidence_heading(record)
-    haystack = record_search_text(record)
-    subcategory = text(record.get("subcategory")).lower()
-    if "classifies items" in haystack and "section i" in haystack:
-        return ""
-    if subcategory == "inspection_limitations":
-        return "Some areas could not be fully inspected"
-    heading = re.sub(r"\bitems?\s+[0-9A-Z](?:[0-9A-Z]|[,\-\s])+", "listed items ", heading)
-    return one_sentence(heading)
-
-
-def summary_record_item(record: dict[str, Any]) -> dict[str, Any] | None:
-    label = summary_record_label(record)
-    return make_summary_item(label, [text(record.get("evidence_id"))]) if label else None
-
-
-def summary_structured_label(value: Any) -> str:
-    """Label for a structured item (missing info, difference, repair event).
-
-    Returns the JSON-provided description as-is. Vocabulary softening lives in
-    Layer 1's own wording; hardcoding phrase swaps for one package's WDO
-    sentences produced text that silently reverted on the next property.
-    """
-    return text(value)
-
-
-def summary_structured_item(item: dict[str, Any], key: str = "description") -> dict[str, Any] | None:
-    return make_summary_item(summary_structured_label(item.get(key, "")), evidence_refs_from_item(item))
-
-
-def summary_amount_item(item: dict[str, Any]) -> dict[str, Any] | None:
-    amount = money(item.get("amount"), item.get("currency", "USD"))
-    description = one_sentence(item.get("description"))
-    if amount and description:
-        return make_summary_item(f"{description}: {amount}", evidence_refs_from_item(item))
-    return make_summary_item(description, evidence_refs_from_item(item))
-
-
-def summary_line(label: str, items: list[dict[str, Any] | None], max_items: int = 3) -> str:
-    clean_items = [item for item in items if item and item.get("text")]
-    if not clean_items:
-        return ""
-    shown = clean_items[:max_items]
-    rendered_items = "; ".join(item["text"] for item in shown)
-    refs: list[str] = []
-    for item in shown:
-        refs.extend(item.get("refs", []))
-    remaining = len(clean_items) - len(shown)
-    second_sentence = " Additional details appear in the evidence cards below." if remaining else ""
-    ending = "" if rendered_items.endswith("...") else "."
-    return (
-        "<p class=\"summary-line\">"
-        f"<span class=\"summary-text\"><b>{escape(label)}:</b> {escape(rendered_items)}{ending}{escape(second_sentence)}</span>"
-        f"{summary_refs(refs)}"
-        "</p>"
-    )
 
 
 def status_badge(status: str, extra_class: str = "") -> str:
@@ -594,7 +570,7 @@ def render_status_strip(category: dict[str, Any]) -> str:
             "<div class=\"status-strip-item\">"
             "<span class=\"status-strip-label\">Findings</span>"
             f"<span class=\"status-strip-value\">{count}</span>"
-            f"<small>{supporting} supporting {escape(plural(supporting, 'evidence record'))}</small>"
+            f"<small>{supporting} supporting evidence</small>"
             "</div>"
         )
         items.append(
@@ -700,35 +676,53 @@ def render_quality_legend() -> str:
     )
 
 
+# Tone slug -> CSS class and badge slug. Presentation mapping only; which
+# tone a record has is decided by analysis_model.
+TONE_CARD_CLASS = {
+    TONE_CONCERN: "evidence-concern",
+    TONE_ATTENTION: "evidence-attention",
+    TONE_FAVORABLE: "evidence-favorable",
+    TONE_CONTEXT: "evidence-neutral",
+    TONE_MIXED: "evidence-neutral",
+}
+TONE_BADGE_SLUG = {
+    TONE_CONCERN: "issue",
+    TONE_ATTENTION: "attention",
+    TONE_FAVORABLE: "favorable",
+    TONE_CONTEXT: "context",
+    TONE_MIXED: "mixed",
+}
+
+
+def record_tone(record: dict[str, Any]) -> str:
+    return text(evidence_view(record).get("tone")) or TONE_CONTEXT
+
+
 def evidence_card_tone(record: dict[str, Any]) -> str:
-    if is_concern_record(record):
-        return "evidence-concern"
-    if is_favorable_record(record):
-        return "evidence-favorable"
-    return "evidence-neutral"
+    return TONE_CARD_CLASS.get(record_tone(record), "evidence-neutral")
 
 
 def evidence_tone_label(record: dict[str, Any]) -> tuple[str, str]:
-    if is_concern_record(record):
-        return "Issue", "issue"
-    if is_favorable_record(record):
-        return "Favorable", "favorable"
-    return "Context", "context"
+    tone = record_tone(record)
+    label = text(evidence_view(record).get("tone_label")) or TONE_LABELS.get(tone, "Context")
+    return label, TONE_BADGE_SLUG.get(tone, "context")
 
 
 def evidence_group_tone(records: list[dict[str, Any]]) -> tuple[str, str]:
-    has_concern = any(is_concern_record(record) for record in records)
-    has_favorable = any(is_favorable_record(record) for record in records)
-    if has_concern and has_favorable:
-        return "Mixed", "mixed"
-    if has_concern:
-        return "Issue", "issue"
-    if has_favorable:
-        return "Favorable", "favorable"
-    return "Context", "context"
+    tone = group_tone(record_tone(record) for record in records)
+    return TONE_LABELS.get(tone, "Context"), TONE_BADGE_SLUG.get(tone, "context")
 
 
-def render_evidence_card(record: dict[str, Any]) -> str:
+# Evidence ids that have already been given an HTML anchor in the document being
+# built. A record can legitimately render more than once -- Key Findings previews
+# cards that also appear under their own category, and a category holding records
+# analyzed elsewhere shows them again in its own grid -- but an HTML id must be
+# unique for a fragment link to resolve. Only the first render wins the anchor.
+_ANCHORED_EVIDENCE_IDS: set[str] = set()
+
+
+def render_evidence_card(record: dict[str, Any], anchored: bool = True) -> str:
+    """One evidence card. anchored=False forces a repeat to carry no id."""
     primary_meta = [
         chip("Type", record.get("statement_type")),
         chip("Reported By", record.get("reported_by")),
@@ -770,7 +764,7 @@ def render_evidence_card(record: dict[str, Any]) -> str:
     labels = [
         f"<span class=\"record-tone record-tone-{escape(tone_slug)}\">{escape(tone_label)}</span>"
     ]
-    if has_repair_recommendation(record):
+    if evidence_view(record).get("repair_recommended"):
         labels.append("<span class=\"record-repair-label\">Repair Recommended</span>")
     labels_html = f"<div class=\"record-labels\">{''.join(labels)}</div>"
     raw = text(record.get("raw_source_text"))
@@ -784,8 +778,15 @@ def render_evidence_card(record: dict[str, Any]) -> str:
     footer_chips_html = primary_meta_html + secondary_meta_html + render_sources(record.get("sources", []))
     footer_html = f"<div class=\"evidence-footer meta\">{footer_chips_html}</div>" if footer_chips_html else ""
     evidence_id = text(record.get("evidence_id")) or "unknown"
+    # First render of a record wins the anchor; later repeats are id-free so a
+    # citation link never has two candidate targets.
+    if anchored and evidence_id not in _ANCHORED_EVIDENCE_IDS:
+        _ANCHORED_EVIDENCE_IDS.add(evidence_id)
+        id_attr = f" id=\"evidence-{esc(evidence_id)}\""
+    else:
+        id_attr = ""
     return (
-        f"<article id=\"evidence-{esc(evidence_id)}\" class=\"{card_class}\">"
+        f"<article{id_attr} class=\"{card_class}\">"
         "<div class=\"record-top\">"
         f"{labels_html}"
         f"<span class=\"record-id\">{esc(record.get('evidence_id'))}</span>"
@@ -896,7 +897,7 @@ def render_amount_group(title: str, items: list[dict[str, Any]], note: str = "")
         ["ID", "Description", "Amount", "Status", "Scope", "Parent", "Source", "Notes"],
         amount_rows(items),
     )
-    return f"<div class=\"amount-group\"><h4>{escape(title)}</h4>{note_html}{table}</div>"
+    return f"<div class=\"amount-group\"><h4 class=\"amount-group-title\">{escape(title)}</h4>{note_html}{table}</div>"
 
 
 def render_amounts(items: list[dict[str, Any]]) -> str:
@@ -910,9 +911,9 @@ def render_amounts(items: list[dict[str, Any]]) -> str:
     if primary:
         by_kind: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for item in primary:
-            by_kind[amount_kind(item)].append(item)
+            by_kind[text(amount_view(item).get("kind")) or "other"].append(item)
         cards = []
-        for kind in ["repair_quote", "historical_cost", "financing", "tax", "hoa", "other"]:
+        for kind in AMOUNT_KIND_ORDER:
             for item in by_kind.get(kind, []):
                 amount_text = money(item.get("amount"), item.get("currency", "USD"))
                 if not amount_text:
@@ -920,7 +921,7 @@ def render_amounts(items: list[dict[str, Any]]) -> str:
                 cards.append(
                     f"<div class=\"amount-card amount-kind-{escape(kind.replace('_', '-'))}\">"
                     f"<b>{amount_text}</b>"
-                    f"<span class=\"amount-card-kind\">{escape(amount_kind_label(item))}</span>"
+                    f"<span class=\"amount-card-kind\">{escape(text(amount_view(item).get('kind_label')))}</span>"
                     f"<small>{escape(one_sentence(item.get('description')))}</small>"
                     "</div>"
                 )
@@ -1103,9 +1104,12 @@ def summary_for_section(
     differences: list[dict[str, Any]],
     missing: list[dict[str, Any]],
 ) -> str:
-    """Synthesized, semantically grouped category summary.
+    """Placeholder note for a section that carries nothing at all.
 
-    Groups are named for what the evidence is, not for a verdict.
+    The per-section synthesized summary was removed: it restated the same
+    evidence that the finding cards and their drill-downs already show, so the
+    reader met every fact twice. Only the empty-section note remains, because
+    that is the one case where the section body would otherwise be blank.
     """
     if not any([records, repairs, amounts, components, differences, missing]):
         return (
@@ -1113,51 +1117,14 @@ def summary_for_section(
             f"<p>No evidence, structured items, source differences, or missing-information records are assigned to {escape(label)} in the JSON.</p>"
             "</div>"
         )
-
-    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for record in records:
-        buckets[record_bucket(record)].append(record)
-
-    lines: list[str] = []
-    for bucket_key, bucket_label in BUCKET_LABELS:
-        items = [summary_record_item(record) for record in buckets.get(bucket_key, [])]
-        rendered = summary_line(bucket_label, items)
-        if rendered:
-            lines.append(rendered)
-
-    cost_items = [summary_amount_item(item) for item in amounts if not is_itemized_amount(item)]
-    cost_items.extend(summary_structured_item(item) for item in repairs)
-    rendered = summary_line("Documented Repair / Cost Evidence", cost_items)
-    if rendered:
-        lines.append(rendered)
-
-    unresolved_items = [summary_structured_item(item) for item in missing]
-    rendered = summary_line("Unresolved Information", unresolved_items, max_items=4)
-    if rendered:
-        lines.append(rendered)
-
-    difference_items = [summary_structured_item(item, "summary") for item in differences]
-    rendered = summary_line("Source Differences", difference_items, max_items=4)
-    if rendered:
-        lines.append(rendered)
-
-    if not lines and records:
-        lines.append(summary_line("Documented evidence", [summary_record_item(record) for record in records]))
-
-    if records:
-        type_counts = Counter(record.get("statement_type") for record in records if record.get("statement_type"))
-        type_text = ", ".join(f"{count} {display_label(label)}" for label, count in type_counts.most_common())
-        lines.append(
-            f"<p class=\"summary-footnote\">Evidence mix: {len(records)} {escape(plural(len(records), 'record'))}"
-            f"{f'; source types include {escape(type_text)}' if type_text else ''}.</p>"
-        )
-
-    return "<div class=\"summary\">" + "".join(lines) + "</div>"
+    return ""
 
 
 def render_finding_evidence_details(
     finding: dict[str, Any],
     records_by_id: dict[str, dict[str, Any]],
+    start_open: bool = True,
+    anchored: bool = True,
 ) -> str:
     """Collapsible drill-down preserving full source traceability."""
     linked = [records_by_id[value] for value in finding["evidence_ids"] if value in records_by_id]
@@ -1165,15 +1132,27 @@ def render_finding_evidence_details(
         return ""
     source_types = [display_label(value) for value in finding.get("source_types", [])]
     count = len(linked)
+    # "evidence" is a mass noun: 1 or many, the word does not change.
     summary_text = (
         f"{' + '.join(source_types) if source_types else 'Source evidence'} \u00b7 "
-        f"{count} supporting {plural(count, 'record')}"
+        f"{count} supporting evidence"
     )
-    cards = "".join(render_evidence_card(record) for record in linked)
+    cards = "".join(render_evidence_card(record, anchored=anchored) for record in linked)
+    # Inside a category this is now the only path to detailed evidence — the
+    # standalone Evidence subsection was removed — so it opens by default.
+    # In Key Findings, which exists for a five-second read, the same finding
+    # is repeated further down its own category; keep it closed there.
+    # The toggle names the action available on click; CSS appends nothing, so
+    # the open and closed labels must each read correctly on their own.
+    open_attr = " open" if start_open else ""
+    toggle = "Hide Evidence" if start_open else "View Evidence"
     return (
-        "<details class=\"finding-evidence\">"
-        f"<summary><span class=\"finding-evidence-summary\">Evidence: {escape(summary_text)}</span>"
-        "<span class=\"finding-evidence-toggle\">View Evidence</span></summary>"
+        f"<details class=\"finding-evidence\"{open_attr}>"
+        "<summary><span class=\"finding-evidence-summary\">"
+        "<span class=\"finding-evidence-label\">Evidence</span>"
+        f"<span class=\"finding-evidence-meta\">{escape(summary_text)}</span>"
+        "</span>"
+        f"<span class=\"finding-evidence-toggle\">{toggle}</span></summary>"
         f"<div class=\"grid\">{cards}</div>"
         "</details>"
     )
@@ -1183,7 +1162,15 @@ def render_finding_card(
     finding: dict[str, Any],
     records_by_id: dict[str, dict[str, Any]],
     show_category: bool = True,
+    evidence_open: bool = True,
+    anchored: bool = True,
 ) -> str:
+    """One finding card.
+
+    anchored=False renders a repeat of a card that also appears under its own
+    category. The canonical card keeps the id so "#FND-nnn" cross-references
+    resolve to the finding in context rather than to the Key Findings preview.
+    """
     status = finding["status"]
     meta = [status_badge(status), strength_badge(finding["evidence_strength"])]
     signal_chip = render_signal_chip(finding["repair_cost_display"], finding["repair_cost_signal"])
@@ -1203,9 +1190,10 @@ def render_finding_card(
             )
             category_html = f"<p class=\"finding-categories\">{links}</p>"
 
-    refs = summary_refs(finding["evidence_ids"], max_refs=6)
+    refs = summary_refs(finding["evidence_ids"])
+    id_attr = f" id=\"{escape(finding['finding_id'])}\"" if anchored else ""
     return (
-        f"<article class=\"finding-card finding-{status_slug(status)}\" id=\"{escape(finding['finding_id'])}\">"
+        f"<article class=\"finding-card\"{id_attr}>"
         "<div class=\"finding-head\">"
         f"<h3>{escape(finding['title'])}</h3>"
         f"<span class=\"finding-id\">{escape(finding['finding_id'])}</span>"
@@ -1213,7 +1201,7 @@ def render_finding_card(
         f"<div class=\"finding-meta\">{''.join(meta)}</div>"
         f"{category_html}"
         f"<p class=\"finding-summary\">{escape(finding['summary'])}{refs}</p>"
-        f"{render_finding_evidence_details(finding, records_by_id)}"
+        f"{render_finding_evidence_details(finding, records_by_id, start_open=evidence_open, anchored=anchored)}"
         "</article>"
     )
 
@@ -1230,7 +1218,12 @@ def render_key_findings(
         "<p class=\"section-intro\">Each finding groups related evidence records that describe one "
         "underlying subject. Status and evidence strength describe what the documents establish.</p>"
     )
-    cards = "".join(render_finding_card(item, records_by_id) for item in selected)
+    # Key Findings previews findings that each also render under their own
+    # category. The category copy is canonical and owns the anchors.
+    cards = "".join(
+        render_finding_card(item, records_by_id, evidence_open=False, anchored=False)
+        for item in selected
+    )
     return f"{intro}<div class=\"finding-list\">{cards}</div>"
 
 
@@ -1332,7 +1325,12 @@ def render_report_details(
 def subsection(title: str, body: str) -> str:
     if not body.strip():
         return ""
-    return f"<div class=\"subsection\"><h3>{escape(title)}</h3>{body}</div>"
+    return (
+        "<div class=\"subsection\">"
+        f"<h3 class=\"subsection-label\">{escape(title)}</h3>"
+        f"<div class=\"subsection-body\">{body}</div>"
+        "</div>"
+    )
 
 
 def render_category_section(
@@ -1351,7 +1349,6 @@ def render_category_section(
     label = SECTION_LABELS[section_key]
     if not show_empty and not any([records, repairs, amounts, components, differences, missing]):
         return ""
-    evidence_html = render_evidence_records(records)
     status_strip = render_status_strip(category) if category else ""
     summary = summary_for_section(label, records, repairs, amounts, components, differences, missing)
     findings_html = ""
@@ -1361,11 +1358,34 @@ def render_category_section(
             for item in section_findings
         )
         findings_html = subsection("Findings", f"<div class=\"finding-list\">{cards}</div>")
+
+    # Evidence normally reaches the reader through the drill-down inside each
+    # finding, so a standalone Evidence subsection would repeat those cards.
+    # A section can still hold records while every finding that cites them
+    # clusters under a different primary section; without this fallback that
+    # section would show a status strip and summary with no substance behind
+    # them. Rendering the grid only in that case keeps every record visible
+    # without duplicating any card.
+    orphan_evidence_html = ""
+    if not section_findings and records:
+        pointer = ""
+        analyzed_in = (category or {}).get("analyzed_in") or []
+        if analyzed_in:
+            links = " \u00b7 ".join(
+                f"<a href=\"#{escape(item['finding_id'])}\">{escape(item['title'])}</a>"
+                f" <span class=\"cross-ref-where\">in {escape(item['section_label'])}</span>"
+                for item in analyzed_in
+            )
+            pointer = (
+                "<p class=\"cross-ref-note\">These records are analyzed under "
+                f"{links}.</p>"
+            )
+        orphan_evidence_html = pointer + render_evidence_records(records)
     body = "".join([
         status_strip,
         summary,
         findings_html,
-        subsection("Evidence", evidence_html),
+        subsection("Evidence", orphan_evidence_html),
         subsection("Related Repair Events", render_repairs(repairs)),
         subsection("Explicit Financial Amounts", render_amounts(amounts)),
         subsection("System Components", render_components(components)),
@@ -1380,6 +1400,9 @@ def render_html(
     show_empty: bool = False,
     analysis: dict[str, Any] | None = None,
 ) -> str:
+    # Anchor bookkeeping is per document, so a second call in the same process
+    # does not inherit the first document's assigned anchors.
+    _ANCHORED_EVIDENCE_IDS.clear()
     records = data.get("evidence_records", [])
     documents = data.get("documents", [])
     documents_by_id = {str(doc.get("document_id")): doc for doc in documents}
@@ -1388,7 +1411,7 @@ def render_html(
     if analysis is None:
         analysis = build_report_analysis(data)
     else:
-        set_evidence_display(analysis.get("evidence_display"))
+        set_display_tables(analysis)
     analysis_generated = text(analysis.get("generated_at"))
     categories_by_key = {item["key"]: item for item in analysis["categories"]}
     findings_by_section: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1441,11 +1464,11 @@ def render_html(
     )
     rendered_sections = [
         ("property-overview", "Property Metadata", render_section("property-overview", "Property Metadata", render_property(data.get("property", {}))), None),
+        ("how-to-read", "How To Read This Report", render_section("how-to-read", "How To Read This Report", render_report_guide()), None),
         ("key-findings", "Key Findings", render_section("key-findings", "Key Findings", render_key_findings(analysis, records_by_id)), None),
         ("property-quality", "Property Quality Overview", render_section("property-quality", "Property Quality Overview", render_property_quality(quality_items, analysis["property_synthesis"])), None),
         ("open-questions", "Open Questions / Unresolved Information", render_section("open-questions", "Open Questions / Unresolved Information", render_open_questions(analysis)), None),
         ("cross-document-differences", "Cross-Document Differences", render_section("cross-document-differences", "Cross-Document Differences", render_cross_document_differences(analysis)), None),
-        ("how-to-read", "How To Read This Report", render_section("how-to-read", "How To Read This Report", render_report_guide()), None),
         *category_sections,
         (
             "report-details",
@@ -1479,12 +1502,19 @@ def render_html(
   --warn-soft: #fff4d8;
   --status-significant: #b4322a;
   --status-significant-line: #96261f;
-  --status-notable: #f2d492;
-  --status-notable-line: #d9b45f;
+  /* Notable is a lesser concern, so it reads as a pale clay step down from
+     the significant red rather than as amber. Yellow is reserved for
+     repair / cost evidence, which is a different axis from status. */
+  --status-notable: #e3c9bd;
+  --status-notable-line: #c19b8b;
+  --status-notable-ink: #7a4a38;
   --status-unresolved: #ddd6ef;
   --status-unresolved-line: #b9ade0;
   --status-favorable: #d8efdd;
   --status-favorable-line: #93bf9c;
+  --repair-soft: #fff5cc;
+  --repair-line: #e4c55b;
+  --repair-ink: #755d05;
 }}
 * {{ box-sizing: border-box; }}
 html {{ scroll-behavior: smooth; }}
@@ -1583,12 +1613,46 @@ main.report-shell {{
 }}
 section {{
   margin: 0 0 30px;
-  scroll-margin-top: 18px;
+  /* Clear the sticky heading band when jumping to an anchor. */
+  scroll-margin-top: 8px;
+}}
+/* Sticky category heading. Each h2 sticks only within its own section, so
+   scrolling into the next category pushes the previous heading out and the new
+   one takes its place — no JS, no fixed overlay. The negative top margin plus
+   matching padding keeps the sticky band flush with the page background so
+   content never shows through behind the text. */
+section > h2 {{
+  position: sticky;
+  top: 0;
+  /* Above in-content stacking, including the quality node hover lift (30). */
+  z-index: 40;
+  margin: -6px 0 12px;
+  padding: 10px 0 8px;
+  background: var(--bg);
 }}
 section:target > h2 {{ color: var(--accent); }}
+/* Targets inside a section must clear the sticky heading band too, or jumping
+   to a finding or an evidence card lands it underneath the heading. */
+.finding-card, .evidence-card {{ scroll-margin-top: 60px; }}
 h2 {{ margin: 0 0 12px; font-size: 22px; }}
 h3 {{ margin: 0 0 8px; font-size: 15px; }}
 h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
+/* Subsection = a region label ("Evidence", "Findings"), not a content title.
+   It uses a different visual language from the titles inside it, so the two
+   never compete on size: a small tracked uppercase label above indented
+   content reads as a parent regardless of what the child headings do. */
+.subsection-label {{
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}}
+.subsection-body {{
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}}
 .status-strip {{
   display: flex;
   flex-wrap: wrap;
@@ -1643,7 +1707,7 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 .status-notable {{
   background: var(--status-notable);
   border-color: var(--status-notable-line);
-  color: #6b4708;
+  color: var(--status-notable-ink);
 }}
 .status-unresolved {{
   background: var(--status-unresolved);
@@ -1680,39 +1744,48 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 .strength-strong {{ background: #eef3f8; border-color: #c8d8e8; color: #26476a; }}
 .strength-moderate {{ background: #f2f4f1; border-color: #d5dbd3; color: #495449; }}
 .strength-limited {{ background: #f7f4ee; border-color: #e0d7c6; color: #6b5c3d; }}
-.strength-mixed {{ background: #f4f0f8; border-color: #ddd0ea; color: #513f6b; }}
+/* Mixed = concern and favorable together. Kept off purple (that is Unresolved)
+   and off yellow (that is repair / cost) so it collides with neither axis. */
+.strength-mixed {{ background: #eaf0f0; border-color: #c6d5d4; color: #35544f; }}
+/* Repair / cost evidence owns yellow. This is a different axis from
+   analytical status, so it must not reuse a status colour. */
 .signal-chip {{
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
   padding: 3px 9px;
-  border: 1px solid #d9ddd6;
+  border: 1px solid var(--repair-line);
   border-radius: 999px;
-  background: #fbfbf9;
+  background: var(--repair-soft);
   font-size: 12px;
 }}
 .signal-chip-label {{
-  color: var(--muted);
+  color: var(--repair-ink);
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
 }}
-.signal-chip-value {{ color: var(--ink); font-weight: 700; }}
+.signal-chip-value {{ color: var(--repair-ink); font-weight: 700; }}
 .finding-list {{
   display: grid;
   gap: 12px;
 }}
+/* Findings are uniform surfaces. Status is stated in words by the badge in
+   every card, so tinting the card too encoded the same thing twice and made a
+   list of findings read as a heat map. One neutral raised surface, no border;
+   colour here now means only "you are pointing at this". White also keeps the
+   evidence cards inside reading as a recessed layer. */
 .finding-card {{
   padding: 14px 16px;
-  border: 1px solid var(--line);
+  border: none;
   border-radius: 10px;
   background: var(--panel);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
 }}
-.finding-significant-concern {{ background: #fdf6f5; border-color: #e3bdb8; }}
-.finding-notable {{ background: #fffbf1; border-color: #e6d5ac; }}
-.finding-unresolved {{ background: #f8f6fc; border-color: #d5cbe8; }}
-.finding-favorable {{ background: #f6fbf7; border-color: #c9deca; }}
-.finding-neutral {{ background: var(--panel); border-color: var(--line); }}
+.finding-card:hover {{
+  background: #fbfaf7;
+  box-shadow: 0 2px 6px rgba(32, 38, 42, 0.10);
+}}
 .finding-head {{
   display: flex;
   align-items: baseline;
@@ -1740,40 +1813,63 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 .finding-categories a {{ color: var(--accent); text-decoration: none; }}
 .finding-categories a:hover {{ text-decoration: underline; }}
 .finding-summary {{
-  position: relative;
   margin: 9px 0 0;
-  padding-right: 84px;
   font-size: 14px;
   line-height: 1.55;
 }}
-.finding-summary .summary-refs {{ top: 0; }}
-.finding-evidence {{ margin-top: 12px; }}
+.finding-evidence {{ margin-top: 16px; }}
+/* No border here. The finding card already draws one, and a second hairline
+   inside it read as two competing outlines. Mark the region the same way a
+   subsection does — a small tracked label over indented content — and let the
+   evidence cards' deeper surface do the grouping. */
 .finding-evidence > summary {{
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.7);
+  padding: 0;
+  border: none;
+  background: none;
   cursor: pointer;
   list-style: none;
 }}
 .finding-evidence > summary::-webkit-details-marker {{ display: none; }}
-.finding-evidence > summary:hover, .finding-evidence > summary:focus {{
-  border-color: var(--accent);
-  outline: none;
+.finding-evidence > summary:hover .finding-evidence-toggle,
+.finding-evidence > summary:focus .finding-evidence-toggle {{
+  text-decoration: underline;
 }}
-.finding-evidence-summary {{ color: #46525a; font-size: 13px; }}
+.finding-evidence > summary:focus {{ outline: none; }}
+.finding-evidence > .grid {{
+  margin-top: 10px;
+  padding-left: 12px;
+}}
+/* "Evidence" is the region label and carries the tracked-uppercase treatment;
+   the source/count detail beside it stays sentence case so document names and
+   record counts remain readable. */
+.finding-evidence-summary {{
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}}
+.finding-evidence-label {{
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}}
+.finding-evidence-meta {{
+  color: var(--muted);
+  font-size: 12px;
+}}
 .finding-evidence-toggle {{
   color: var(--accent);
   font-size: 12px;
   font-weight: 700;
 }}
-.finding-evidence[open] .finding-evidence-toggle::after {{ content: " \2014 hide"; font-weight: 500; }}
-.finding-evidence > .grid {{ margin-top: 10px; }}
 .section-intro {{
   margin: 0 0 12px;
   color: #46525a;
@@ -1803,13 +1899,10 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
   text-transform: uppercase;
 }}
 .open-question-text, .difference-summary {{
-  position: relative;
   margin: 8px 0 0;
-  padding-right: 84px;
   font-size: 14px;
   line-height: 1.55;
 }}
-.open-question-text .summary-refs, .difference-summary .summary-refs {{ top: 0; }}
 .open-question-basis {{
   margin: 6px 0 0;
   color: var(--muted);
@@ -1850,6 +1943,7 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 .amount-card small {{ color: #46525a; font-size: 12px; line-height: 1.4; }}
 .amount-kind-repair-quote {{ background: #fdf6f5; border-color: #e3bdb8; }}
 .amount-kind-historical-cost {{ background: #f7f7f4; }}
+.amount-kind-valuation {{ background: #f3f7f4; border-color: #ccdfd4; }}
 .amount-kind-financing {{ background: #f4f0f8; border-color: #ddd0ea; }}
 .amount-kind-tax {{ background: #f2f5f8; border-color: #cfdce8; }}
 .amount-kind-hoa {{ background: #f4f7f2; border-color: #d5e2cd; }}
@@ -1995,9 +2089,9 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 .quality-status-notable {{
   background: var(--status-notable);
   border-color: var(--status-notable-line);
-  color: #6b4708;
+  color: var(--status-notable-ink);
 }}
-.quality-status-notable .quality-node-stats small {{ color: #7d5813; }}
+.quality-status-notable .quality-node-stats small {{ color: #8a5744; }}
 .quality-status-unresolved {{
   background: var(--status-unresolved);
   border-color: var(--status-unresolved-line);
@@ -2068,23 +2162,15 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 }}
 .summary p {{ margin: 0 0 8px; }}
 .summary p:last-child {{ margin-bottom: 0; }}
-.summary-line {{
-  position: relative;
-  padding-right: 112px;
-  line-height: 1.45;
-}}
-.summary-text {{
-  display: block;
-}}
+/* Refs flow inline after the sentence. They were absolutely positioned in a
+   fixed-width gutter, which capped them at two rows and silently clipped the
+   rest — a citation list must show every record it cites. */
 .summary-refs {{
-  position: absolute;
-  top: 1px;
-  right: 0;
   display: inline-flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 3px;
-  max-width: 104px;
+  margin-left: 6px;
+  vertical-align: super;
   line-height: 1;
   font-size: 10px;
   font-style: normal;
@@ -2100,13 +2186,14 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
   color: var(--muted);
   font-weight: 750;
   text-decoration: none;
+  /* An ID must not be split across a line break when the cluster flows inline. */
+  white-space: nowrap;
 }}
 .summary-ref:hover, .summary-ref:focus {{
   color: var(--accent);
   border-color: #b8c9c4;
   outline: none;
 }}
-.summary-footnote {{ color: var(--muted); font-size: 13px; }}
 .guide-grid {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -2132,6 +2219,7 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 }}
 .swatch-significant {{ background: var(--status-significant); border-color: var(--status-significant-line); }}
 .swatch-notable {{ background: var(--status-notable); border-color: var(--status-notable-line); }}
+.swatch-repair {{ background: var(--repair-soft); border-color: var(--repair-line); }}
 .swatch-unresolved {{ background: var(--status-unresolved); border-color: var(--status-unresolved-line); }}
 .swatch-favorable {{ background: var(--status-favorable); border-color: var(--status-favorable-line); }}
 .swatch-neutral {{ background: #ffffff; border-color: var(--line); }}
@@ -2161,19 +2249,30 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
   padding: 12px;
 }}
 .overview-card {{ margin: 0; }}
+/* Evidence cards sit inside a finding card that already carries its own
+   status tint and border. Repeating a border there produced two nested
+   outlines per card, and the favorable/neutral tints were literally the same
+   value as their parent, so the cards vanished into it. Drop the border and
+   step each tone one shade deeper than the finding it sits in: the nesting
+   now reads by surface depth alone. */
 .evidence-card {{
-  box-shadow: 0 1px 0 rgba(32, 38, 42, 0.03);
+  border: none;
+  box-shadow: none;
+  background: #f1efe9;
 }}
 .evidence-card.evidence-concern {{
-  background: #fff8f7;
-  border-color: #ead0cc;
+  background: #f9e9e6;
+}}
+/* A lesser observation — an age statement, a source "further inspection"
+   priority. Visibly softer than a concern so it does not read as a defect. */
+.evidence-card.evidence-attention {{
+  background: #f5ece4;
 }}
 .evidence-card.evidence-favorable {{
-  background: #f6fbf7;
-  border-color: #c9deca;
+  background: #e7f1e8;
 }}
 .evidence-card.evidence-neutral {{
-  background: var(--panel);
+  background: #f1efe9;
 }}
 .evidence-card h3 {{
   margin: 0 0 8px;
@@ -2182,8 +2281,15 @@ h4 {{ margin: 12px 0 8px; font-size: 14px; color: var(--accent); }}
 }}
 dt {{ color: var(--muted); font-size: 12px; text-transform: uppercase; }}
 dd {{ margin: 3px 0 0; font-weight: 650; }}
-.subsection {{ margin: 0 0 16px; }}
+.subsection {{ margin: 0 0 22px; }}
 .amount-group {{ margin: 0 0 14px; }}
+/* A parallel block heading inside Explicit Financial Amounts. Kept at full
+   weight: Totals and Itemized are peers, not children of each other. */
+.amount-group-title {{
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--accent);
+}}
 .amount-note {{ margin: 0 0 8px; color: var(--muted); font-size: 13px; }}
 .grid {{
   display: grid;
@@ -2213,8 +2319,8 @@ dd {{ margin: 3px 0 0; font-weight: 650; }}
 .evidence-cluster-title h4 {{
   margin: 0;
   color: var(--accent);
-  font-size: 16px;
-  line-height: 1.25;
+  font-size: 14px;
+  line-height: 1.3;
 }}
 .record-count {{
   flex: 0 0 auto;
@@ -2237,6 +2343,11 @@ dd {{ margin: 3px 0 0; font-weight: 650; }}
   border-color: #e3c1bc;
   color: #8a4941;
 }}
+.group-badge-attention, .record-tone-attention {{
+  background: #f2e8e0;
+  border-color: #ddcabb;
+  color: #7d5e46;
+}}
 .group-badge-favorable, .record-tone-favorable {{
   background: #e9f3e9;
   border-color: #c9deca;
@@ -2248,18 +2359,28 @@ dd {{ margin: 3px 0 0; font-weight: 650; }}
   color: #536166;
 }}
 .group-badge-mixed {{
-  background: #fff2d8;
-  border-color: #ead9a8;
-  color: #73591d;
+  background: #e8eeee;
+  border-color: #c6d5d4;
+  color: #35544f;
 }}
 .record-repair-label {{
-  background: #fff5cc;
-  border-color: #e4c55b;
-  color: #755d05;
+  background: var(--repair-soft);
+  border-color: var(--repair-line);
+  color: var(--repair-ink);
 }}
 .evidence-ungrouped {{
   margin-top: 10px;
 }}
+/* Points from a category that holds records but no finding of its own to the
+   finding elsewhere that actually analyzes them. */
+.cross-ref-note {{
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}}
+.cross-ref-note a {{ color: var(--accent); font-weight: 650; }}
+.cross-ref-where {{ color: var(--muted); font-size: 12px; }}
 .record-top {{
   display: flex;
   align-items: center;
@@ -2379,6 +2500,10 @@ tr:last-child td {{ border-bottom: 0; }}
     display: block;
     padding: 16px;
   }}
+  /* Narrow screens need the horizontal space more than the hierarchy cue. */
+  .subsection-body {{
+    padding-left: 8px;
+  }}
   .toc {{
     position: static;
     display: flex;
@@ -2395,23 +2520,12 @@ tr:last-child td {{ border-bottom: 0; }}
     border: 1px solid var(--line);
     background: var(--panel);
   }}
-  .summary-line {{
-    padding-right: 0;
-  }}
-  .summary-refs {{
-    position: static;
-    margin-left: 6px;
-    vertical-align: super;
-  }}
   .overview-row {{
     grid-template-columns: 1fr;
   }}
   .status-strip-item {{
     min-width: 0;
     flex: 1 1 140px;
-  }}
-  .finding-summary, .open-question-text, .difference-summary {{
-    padding-right: 0;
   }}
   .house-map {{
     min-height: 0;
@@ -2454,7 +2568,7 @@ def build_report_analysis(data: dict[str, Any]) -> dict[str, Any]:
     analysis = build_analysis(
         data, generated_at=datetime.now().astimezone().isoformat(timespec="seconds")
     )
-    set_evidence_display(analysis.get("evidence_display"))
+    set_display_tables(analysis)
     return analysis
 
 
@@ -2479,7 +2593,14 @@ def analysis_document(data: dict[str, Any], analysis: dict[str, Any]) -> dict[st
         "findings": analysis.get("findings", []),
         "key_finding_ids": analysis.get("key_finding_ids", []),
         "categories": analysis.get("categories", []),
+        # Presentation tables: everything a consumer needs to render this
+        # package without re-deriving a semantic judgement.
         "evidence_display": analysis.get("evidence_display", {}),
+        "amount_display": analysis.get("amount_display", {}),
+        "section_index": analysis.get("section_index", {}),
+        "open_questions": analysis.get("open_questions", []),
+        "cross_document_differences": analysis.get("cross_document_differences", []),
+        "property_synthesis": analysis.get("property_synthesis", ""),
     }
 
 

@@ -38,6 +38,9 @@ from analysis_model import (  # noqa: E402
     amount_value,
     build_analysis,
     concern_tier,
+    difference_cited_evidence_ids,
+    evidence_display_heading,
+    headline_amount,
     is_itemized_amount,
     is_material_concern_record,
     is_neutral_existence_record,
@@ -355,9 +358,17 @@ def check_amount_kinds_distinct(data: dict[str, Any], report: Report) -> None:
         report.ok("amount-kinds-distinct", f"amount kinds present: {', '.join(sorted(kinds))}")
 
     # The description names a financial instrument; the inferred kind must agree.
+    # Markers are listed in the same precedence order the model resolves them,
+    # and only the first matching marker group decides, so a document type does
+    # not override more specific wording (e.g. a sale price on an HOA demand).
     instrument_markers: list[tuple[list[str], str, str]] = [
         (["deed of trust", "heloc", "equity line", "mortgage", "loan"], "financing", "financing instrument"),
         (["property tax", "annual tax", "tax bill"], "tax", "tax amount"),
+        (
+            ["automated value", "value estimate", "appraised value", "list price", "sales price", "purchase price"],
+            "valuation",
+            "valuation or price amount",
+        ),
         (["hoa", "dues"], "hoa", "HOA amount"),
     ]
     for item in data.get("quoted_amounts", []) or []:
@@ -365,23 +376,29 @@ def check_amount_kinds_distinct(data: dict[str, Any], report: Report) -> None:
         declared = str(item.get("amount_type", "")).lower()
         kind = amount_kind(item)
         for markers, expected, label in instrument_markers:
-            if any(m in desc for m in markers) and kind != expected:
+            if not any(m in desc for m in markers):
+                continue
+            if kind != expected:
                 report.error(
                     "amount-kinds-distinct",
                     f"{item.get('amount_id')} describes a {label} but was classified as {kind} "
                     f"(amount_type={declared!r}, description={desc[:50]!r})",
                 )
-                break
+            break
 
     # A repair quote must not be built from a purchase/financing instrument.
     for item in data.get("quoted_amounts", []) or []:
         if amount_kind(item) != "repair_quote":
             continue
         desc = str(item.get("description", "")).lower()
-        if any(k in desc for k in ["deed of trust", "property tax", "purchase price", "heloc", "equity line"]):
+        if any(k in desc for k in [
+            "deed of trust", "property tax", "purchase price", "heloc", "equity line",
+            "automated value", "value estimate", "valuation", "appraised value",
+            "list price", "listing price", "sales price",
+        ]):
             report.error(
                 "amount-kinds-distinct",
-                f"{item.get('amount_id')} classified as repair_quote but description reads as financing/tax/purchase: {desc[:60]}",
+                f"{item.get('amount_id')} classified as repair_quote but description reads as financing/tax/purchase/valuation: {desc[:60]}",
             )
 
 
@@ -495,13 +512,39 @@ def check_html_output(html_path: Path, report: Report) -> None:
         report.ok("html-structure", "collapsible evidence drill-down present")
 
     # Section order.
-    order = ["property-overview", "key-findings", "property-quality", "open-questions", "cross-document-differences", "how-to-read"]
+    order = ["property-overview", "how-to-read", "key-findings", "property-quality", "open-questions", "cross-document-differences"]
     positions = [(a, html.find(f'id="{a}"')) for a in order]
     if all(p >= 0 for _, p in positions):
         if [p for _, p in positions] == sorted(p for _, p in positions):
             report.ok("html-structure", "first-screen section order is correct")
         else:
             report.error("html-structure", f"section order wrong: {[a for a, _ in sorted(positions, key=lambda x: x[1])]}")
+
+    # Anchors must be unique. Key Findings repeats cards that also render under
+    # their own category; if the repeat also carried the id, every in-page
+    # citation link would resolve to the preview instead of the card in context.
+    all_ids = re.findall(r'\sid="([^"]+)"', html)
+    duplicates = sorted({value for value in all_ids if all_ids.count(value) > 1})
+    if duplicates:
+        report.error(
+            "html-unique-anchors",
+            f"{len(duplicates)} duplicated HTML ids break fragment links: {duplicates[:6]}",
+        )
+    else:
+        report.ok("html-unique-anchors", f"all {len(all_ids)} HTML ids are unique")
+
+    # Every in-page citation must land on an existing anchor.
+    targets = set(all_ids)
+    broken = sorted({
+        href for href in re.findall(r'href="#([^"]+)"', html) if href not in targets
+    })
+    if broken:
+        report.error(
+            "html-unique-anchors",
+            f"{len(broken)} in-page links point at no anchor: {broken[:6]}",
+        )
+    else:
+        report.ok("html-unique-anchors", "every in-page citation link resolves")
 
 
 # --------------------------------------------------------------------------
@@ -580,6 +623,157 @@ def run_self_test() -> int:
         failures += 1
     else:
         print("  ok    detector accepts neutral Layer 2 phrasing")
+
+    # Amount-kind classification must not read valuations, taxes, or prices as
+    # repair quotes. Asserted directly on amount_kind so the guard is tested
+    # independently of any particular disclosure package.
+    kind_cases: list[tuple[str, dict[str, Any], str]] = [
+        ("automated value estimate", {
+            "description": "Automated value estimate as of a stated date",
+            "amount_type": "public_record", "financial_status": "estimated",
+        }, "valuation"),
+        ("prior canceled listing price", {
+            "description": "Prior canceled listing price",
+            "amount_type": "mls_statement", "financial_status": "historical_cost",
+        }, "valuation"),
+        ("sales price on HOA demand", {
+            "description": "Sales price stated on the HOA demand",
+            "amount_type": "hoa_record", "financial_status": "contract_term",
+        }, "valuation"),
+        ("genuine HOA dues", {
+            "description": "Monthly HOA dues stated in the governing documents",
+            "amount_type": "hoa_record", "financial_status": "contract_term",
+        }, "hoa"),
+        ("tax installment shown as paid", {
+            "description": "First installment of general and special taxes, shown as paid",
+            "amount_type": "title_record", "financial_status": "tax",
+        }, "tax"),
+        ("genuine repair estimate", {
+            "description": "Contractor estimate to repair the stated deficiency",
+            "amount_type": "contractor_record", "financial_status": "estimated",
+        }, "repair_quote"),
+    ]
+    for label, item, expected in kind_cases:
+        actual = amount_kind(item)
+        if actual != expected:
+            print(f"  FAIL  amount_kind {label}: expected {expected}, got {actual}")
+            failures += 1
+        else:
+            print(f"  ok    amount_kind {label} -> {actual}")
+
+    # Reverse test: if the classifier ever regresses and reads a valuation as a
+    # repair quote, the guard must catch it. Simulated by degrading the
+    # classifier, since amount_kind is derived rather than stored.
+    mislabeled = Report()
+    _original_kind = globals()["amount_kind"]
+    globals()["amount_kind"] = lambda item: "repair_quote"
+    try:
+        check_amount_kinds_distinct({"quoted_amounts": [{
+            "amount_id": "AMT-X", "amount": 1_000_000.0,
+            "description": "Automated value estimate as of a stated date",
+            "amount_type": "public_record", "financial_status": "estimated",
+        }]}, mislabeled)
+    finally:
+        globals()["amount_kind"] = _original_kind
+    if not mislabeled.errors:
+        print("  FAIL  amount-kinds guard did not fire on a valuation read as repair_quote")
+        failures += 1
+    else:
+        print(f"  ok    amount-kinds guard fired on degraded classifier ({len(mislabeled.errors)} matches)")
+
+    # A valuation must never become a buyer-facing repair headline.
+    if headline_amount([{
+        "amount_id": "AMT-Y", "amount": 1_637_000.0,
+        "description": "Automated value estimate as of a stated date",
+        "amount_type": "public_record", "financial_status": "estimated",
+        "scope_relationship": "standalone", "parent_amount_id": "none",
+    }]) is not None:
+        print("  FAIL  headline_amount selected a valuation as a repair headline")
+        failures += 1
+    else:
+        print("  ok    headline_amount ignores valuations")
+
+    # Evidence headings must stay short and must not keep a citation frame that
+    # the card tags already show. Asserted on the model so the guard holds for
+    # any package.
+    heading_cases: list[tuple[str, dict[str, Any], list[str]]] = [
+        ("adverbial form citation", {
+            "evidence_id": "EV-001",
+            "normalized_fact": (
+                "In the Seller Property Questionnaire item 10A the seller answered Yes to "
+                "awareness of water intrusion into any part of any physical structure"
+            ),
+        }, ["seller property questionnaire", "item 10a", "answered"]),
+        ("adverbial no-awareness citation", {
+            "evidence_id": "EV-002",
+            "normalized_fact": (
+                "In the Seller Property Questionnaire item 11B the seller answered No to "
+                "awareness of past or present problems with pests on the property"
+            ),
+        }, ["questionnaire", "item 11b"]),
+    ]
+    for label, record, forbidden in heading_cases:
+        heading = evidence_display_heading(record, [])
+        lowered = heading.lower()
+        leaked = [token for token in forbidden if token in lowered]
+        if leaked:
+            print(f"  FAIL  heading {label}: citation frame survived {leaked}")
+            failures += 1
+        elif len(heading.split()) > 24:
+            print(f"  FAIL  heading {label}: {len(heading.split())} words, still too long")
+            failures += 1
+        else:
+            print(f"  ok    heading {label}: [{len(heading.split())}w] {heading}")
+
+    # A no-awareness heading must keep its qualifier after shortening.
+    hedged = evidence_display_heading({
+        "evidence_id": "EV-003",
+        "normalized_fact": (
+            "Seller reported no awareness of prior repairs to the roof covering, and the "
+            "inspector could not confirm the condition of the underlayment or flashing"
+        ),
+    }, [])
+    if "no awareness" not in hedged.lower():
+        print(f"  FAIL  shortening dropped a no-awareness qualifier: {hedged}")
+        failures += 1
+    else:
+        print(f"  ok    shortening preserves hedging: [{len(hedged.split())}w] {hedged}")
+
+    # An already-short heading must never be truncated.
+    short = "The water heater is strapped and appears serviceable"
+    if evidence_display_heading({"evidence_id": "EV-004", "normalized_fact": short}, []) != short:
+        print("  FAIL  shortening altered an already-short heading")
+        failures += 1
+    else:
+        print("  ok    shortening leaves short headings intact")
+
+    # A heading whose record backs a source difference must keep the stated
+    # value: shortening it away would make two differing sources read alike.
+    difference_record = {
+        "evidence_id": "EV-005",
+        "normalized_fact": (
+            "Public records state the property is a condominium with 3 bedrooms, "
+            "4 full bathrooms, 3 stories, a 2-car garage, and a lot size of 1,409 square feet"
+        ),
+    }
+    unprotected = evidence_display_heading(difference_record, [])
+    kept = evidence_display_heading(difference_record, [], allow_shortening=False)
+    if "1,409" in unprotected:
+        print("  ok    shortening left the differing value in place")
+    elif "1,409" not in kept:
+        print("  FAIL  unshortened heading lost the differing value")
+        failures += 1
+    else:
+        print("  ok    difference-cited heading keeps its value when protected")
+
+    protected_ids = difference_cited_evidence_ids({
+        "source_differences": [{"difference_id": "DIFF-001", "evidence_ids": ["EV-005", "EV-006"]}],
+    })
+    if protected_ids != {"EV-005", "EV-006"}:
+        print(f"  FAIL  difference-cited evidence not collected: {protected_ids}")
+        failures += 1
+    else:
+        print("  ok    difference-cited evidence ids collected for protection")
 
     print()
     print("SELF-TEST FAILED" if failures else "SELF-TEST PASSED")
@@ -666,6 +860,84 @@ def check_renderer_source_purity(report: "Report") -> None:
         )
 
 
+# Classification helpers that decide what an evidence record or amount *is*.
+# These belong to analysis_model. If the renderer calls them, the same
+# judgement exists in two places and the emitted JSON and the rendered HTML
+# can disagree about the same package.
+_SEMANTIC_HELPERS = [
+    "concern_tier",
+    "is_favorable_record",
+    "is_material_concern_record",
+    "is_pass_or_completion_record",
+    "is_seller_no_awareness",
+    "is_neutral_existence_record",
+    "record_bucket",
+    "has_repair_recommendation",
+    "amount_kind",
+    "amount_kind_label",
+    "evidence_tone",
+    "evidence_display_heading",
+    "attribution_prefixes",
+]
+
+
+def check_renderer_no_semantics(report: "Report") -> None:
+    """The renderer presents; the model decides."""
+    path = Path(__file__).resolve().parent / "render_analysis_report.py"
+    if not path.exists():
+        return
+    offenders: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        for helper in _SEMANTIC_HELPERS:
+            # A call, not an import or a name in a comment.
+            if re.search(rf"\b{re.escape(helper)}\s*\(", stripped):
+                offenders.append(f"render_analysis_report.py:{number} calls {helper}(): {stripped[:70]}")
+                break
+    if offenders:
+        for item in offenders[:6]:
+            report.errors.append(f"[renderer-no-semantics] {item}")
+    else:
+        report.passed.append(
+            "[renderer-no-semantics] renderer reads analysis tables and makes no classification of its own"
+        )
+
+
+def check_display_tables_complete(analysis: dict, data: dict, report: "Report") -> None:
+    """Presentation tables must cover every record the renderer will draw."""
+    evidence = analysis.get("evidence_display", {}) or {}
+    amounts = analysis.get("amount_display", {}) or {}
+    section_index = analysis.get("section_index", {}) or {}
+
+    required_evidence = {"heading", "tone", "tone_label", "bucket", "repair_recommended", "section"}
+    incomplete = [
+        key for key, value in evidence.items()
+        if not required_evidence.issubset(set(value or {}))
+    ]
+    missing_amounts = [
+        str(item.get("amount_id"))
+        for item in data.get("quoted_amounts", []) or []
+        if isinstance(item, dict) and str(item.get("amount_id")) not in amounts
+    ]
+    if incomplete:
+        report.errors.append(
+            f"[display-tables] {len(incomplete)} evidence entries missing presentation fields: {incomplete[:5]}"
+        )
+    elif missing_amounts:
+        report.errors.append(
+            f"[display-tables] {len(missing_amounts)} amounts absent from amount_display: {missing_amounts[:5]}"
+        )
+    elif not section_index.get("order") or not section_index.get("category_to_section"):
+        report.errors.append("[display-tables] section_index is missing order or category mapping")
+    else:
+        report.passed.append(
+            f"[display-tables] {len(evidence)} evidence and {len(amounts)} amount entries carry complete "
+            f"presentation values over {len(section_index['order'])} sections"
+        )
+
+
 # --------------------------------------------------------------------------
 
 def main() -> int:
@@ -701,6 +973,8 @@ def main() -> int:
     check_no_action_language(analysis, report)
     check_evidence_display_coverage(analysis, data, report)
     check_renderer_source_purity(report)
+    check_renderer_no_semantics(report)
+    check_display_tables_complete(analysis, data, report)
     if args.html:
         check_html_output(args.html, report)
 

@@ -7,15 +7,17 @@ Use this reference for Layer 2 reports generated from `property_evidence.json`.
 Render sections in this order:
 
 1. `Property Metadata`
-2. `Key Findings`
-3. `Property Quality Overview`
-4. `Open Questions / Unresolved Information`
-5. `Cross-Document Differences`
-6. `How To Read This Report`
+2. `How To Read This Report`
+3. `Key Findings`
+4. `Property Quality Overview`
+5. `Open Questions / Unresolved Information`
+6. `Cross-Document Differences`
 7. Category sections, in the category order listed below
 8. `Report Details`
 
-`Key Findings` comes immediately after `Property Metadata` and is the main first-pass buyer summary. Generate roughly 3-8 findings depending on the property; do not force a fixed number. Prefer `significant_concern` and `unresolved` findings, then `notable`. Each entry shows a buyer-readable title, a 1-2 sentence summary, analytical status, affected category or categories, evidence strength, a documented repair/financial signal when relevant, and source-traceable evidence references. Never include recommendations, requests, referrals, or negotiation language.
+`How To Read This Report` comes immediately after `Property Metadata`, so a first-time reader learns the vocabulary before meeting any finding. Keep it compact: explain status colors, finding counts versus supporting evidence counts, evidence strength labels, repair/cost signal meaning, certainty versus extraction confidence, source differences, open questions, and amount kinds. It must state that status and colors are reading aids describing the documents, not a property rating, recommendation, or legal conclusion.
+
+`Key Findings` follows `How To Read This Report` and is the main first-pass buyer summary. Generate roughly 3-8 findings depending on the property; do not force a fixed number. Prefer `significant_concern` and `unresolved` findings, then `notable`. Each entry shows a buyer-readable title, a 1-2 sentence summary, analytical status, affected category or categories, evidence strength, a documented repair/financial signal when relevant, and source-traceable evidence references. Never include recommendations, requests, referrals, or negotiation language.
 
 `Property Quality Overview` follows Key Findings and summarizes every rendered category with a house-style map. It is a visual system-level index of where material findings are concentrated; it does not replace Key Findings. Each node shows the category name, its analytical status label, and either a distinct finding count or a short explanatory phrase; a document-stated quoted-work amount may appear as an additional line. Node color reflects analytical status, never a raw count of concern evidence records. Physical property systems appear inside/on the house, with Roof / Attic and Solar associated with the roof. External record categories such as Permits / Renovations, HOA, and Property Identity / MLS appear on the left; external context categories such as Title / Liens / Taxes, Natural Hazards / Environmental, and Other appear on the right. Use only node background and border color; do not add a colored left-side stripe. Include a compact status legend. Treat the map as a reading index, not a recommendation, risk rating, or legal conclusion.
 
@@ -23,7 +25,7 @@ Render sections in this order:
 
 `Cross-Document Differences` follows Open Questions and surfaces only material differences between sources. Do not repeat minor wording variations. Preserve both statements and do not decide which source is correct unless the evidence itself establishes the resolution.
 
-Add `How To Read This Report` after Cross-Document Differences. Keep it compact: explain status colors, finding counts versus supporting evidence counts, evidence strength labels, repair/cost signal meaning, certainty versus extraction confidence, source differences, open questions, and amount kinds. It must state that status and colors are reading aids describing the documents, not a property rating, recommendation, or legal conclusion.
+Add `How To Read This Report` immediately after `Property Metadata`, before `Key Findings`. See the section-order note above for its required contents.
 
 HTML reports should include a section directory / table of contents listing every section above in report order, each linking to a stable section anchor. For category entries, show a small status dot colored by analytical status. Do not show red numeric issue-count badges. On narrow screens, render the directory as a compact top navigation instead of a left column.
 
@@ -96,7 +98,11 @@ Every finding and every category carries exactly one status:
 - `unresolved`: the documents do not reconcile an important issue, contain materially different statements, or lack the confirmation needed to establish current status.
 - `not_applicable`: the category does not apply. Render as `N/A` with a short reason such as `No HOA indicated`. Never treat `not_applicable` as favorable merely because a count is zero.
 
-Card and badge color follows status: Significant Concern is strong red, Notable is amber/muted orange, Unresolved is a visually distinct purple/blue-gray, Favorable is green, Neutral / Context is white/gray, and N/A is neutral gray. Keep the palette restrained; avoid an alarmist report. A category with many low-materiality records must not automatically become dark red, while a category with one highly material finding may reasonably become Significant Concern.
+Card and badge color follows status for badges, dots, and the Property Quality Overview nodes: Significant Concern is strong red, Notable is a pale clay/terracotta reading as a step down from that red, Unresolved is a visually distinct purple/blue-gray, Favorable is green, Neutral / Context is white/gray, and N/A is neutral gray. Keep the palette restrained; avoid an alarmist report. A category with many low-materiality records must not automatically become dark red, while a category with one highly material finding may reasonably become Significant Concern.
+
+Finding cards are an exception: they carry no status tint and no border. Every finding already states its status in words on a badge, so tinting the card encodes the same thing twice and turns a list of findings into a heat map. Render finding cards as one uniform neutral surface and reserve card-level color change for hover feedback, so color there means only "you are pointing at this". Status remains fully legible from the badge.
+
+Yellow/amber is a separate axis and belongs to repair and cost evidence only — the `Repair / Cost Evidence` chip and the `Repair Recommended` label on the specific record that carries the recommendation. Never assign yellow to an analytical status, and do not propagate a repair recommendation up to tint a whole finding card.
 
 ## Concern Classification Rules
 
@@ -121,7 +127,7 @@ When professional inspection evidence identifies defects, keep the professional 
 
 ## Counting Rule
 
-Counts shown to a buyer are counts of distinct Layer 2 findings, never counts of evidence records. Prefer `3 findings` over `Issues: 7`. A secondary label such as `12 supporting evidence records` is allowed but must not be the primary number.
+Counts shown to a buyer are counts of distinct Layer 2 findings, never counts of evidence records. Prefer `3 findings` over `Issues: 7`. A secondary label such as `12 supporting evidence` is allowed but must not be the primary number. Use `supporting evidence`, not `supporting records`: "records" is internal bookkeeping language, and "evidence" is a mass noun, so the wording is identical for 1 or many.
 
 ## Summary Language
 
@@ -145,7 +151,7 @@ Do not use `Looks okay`, `Problems noted`, `Repair or money signals`, or `Other 
 Before the Category Summary, render a compact status strip with no separate heading. Do not use star ratings or `n/5` scores anywhere in the buyer-facing report; a display such as `Foundation 1/5` wrongly implies that an engineer objectively rated the foundation. The strip shows:
 
 - `Status`: one analytical status label.
-- `Findings`: the count of distinct Layer 2 findings, with a secondary `n supporting evidence records` label.
+- `Findings`: the count of distinct Layer 2 findings, with a secondary `n supporting evidence` label.
 - `Evidence Strength`: `strong`, `moderate`, `limited`, or `mixed` — as a label, never stars. Base it on professional versus seller-only sources, number of independent supporting sources, source clarity, direct observation versus indirect statement, material source conflict, and missing confirmation. Use `mixed` when strong documents materially disagree. Extraction confidence is a separate Layer 1 concept and must not be conflated with Evidence Strength.
 - `Repair / Cost Evidence`: the `repair_cost_signal` value with a document-stated amount when present, such as `Quoted — $19,040`.
 
@@ -194,7 +200,7 @@ In each category section's Evidence subsection, group evidence cards by `subcate
 
 Render each subcategory group as a clear reading unit:
 
-- group badge: Issue, Favorable, Context, or Mixed, derived from the records in the group
+- group badge: Issue, Note, Favorable, Context, or Mixed, derived from the records in the group
 - group title: human-readable subcategory label
 - group count: number of evidence records
 - no group-level summary; keep summarization at the category-level Category Summary and keep factual detail in the evidence cards
@@ -203,9 +209,11 @@ Use whitespace, vertical rhythm, and card spacing to show which information belo
 
 ## Evidence Drill-Down
 
-Prioritize the analysis in the default reading experience while preserving all detailed evidence and source traceability. For each finding, show the title, a short buyer-readable synthesis, and a collapsible evidence control that names the contributing source types and the supporting-record count, such as `Home Inspection + WDO Report - 4 supporting records`, with a `View Evidence` affordance.
+Prioritize the analysis in the default reading experience while preserving all detailed evidence and source traceability. For each finding, show the title, a short buyer-readable synthesis, and a collapsible evidence control that names the contributing source types and the supporting-evidence count, such as `Home Inspection + WDO Report - 4 supporting evidence`.
 
-Use `<details>` / `<summary>` or another accessible collapsible pattern. Expanded evidence exposes evidence ID, normalized fact, source excerpt, statement type, reported by, certainty, extraction confidence, location/component, source-native classification, document ID, and page. Never remove detailed evidence from the HTML.
+Detailed evidence lives inside the findings. Do not render a standalone Evidence subsection alongside them: the findings already expose those same cards, and repeating them makes the reader appear to face the same records twice. Render an Evidence grid only as a fallback, when a category holds evidence records but no finding lists that category as its `primary_section`. Inside a category the drill-down is the primary path to evidence, so open it by default; in Key Findings, where the same finding reappears in its own category, keep it closed.
+
+Use `<details>` / `<summary>` or another accessible collapsible pattern. Expanded evidence exposes evidence ID, normalized fact, source excerpt, statement type, reported by, certainty, extraction confidence, location/component, source-native classification, document ID, and page. Never remove detailed evidence from the HTML: every Layer 1 record must stay reachable somewhere in the report.
 
 Preserve the hierarchy `Evidence -> Finding -> Category -> Property-level overview` with source traceability throughout, so the report remains auditable. The purpose is not to hide evidence but to establish a clear reading hierarchy across three depths: Key Findings plus the overview for a five-second read, category and finding summaries for a thirty-second read, and the evidence drill-down for deep review.
 
@@ -213,9 +221,12 @@ Treat `statement_type` as source/evidence nature, not section category.
 
 Visually encode evidence cards without changing the facts:
 
-- Use a soft red card for concern/problem records, such as leaks, damage, repair/further-inspection classifications, inaccessible areas, safety issues, missing/incorrect installation, active stains, termites/WDO items, or deferred-cost records.
+- Use a soft red card with an `Issue` badge only for **material** concerns — leaks, damage, active stains, termite/WDO items, safety issues, missing/incorrect installation, a source `repair` or Section I/II classification.
+- Use a softer clay card with a `Note` badge for **notable** observations: an older system, an age statement, a limited/inaccessible inspection, a source `further_inspection` / `monitor` / `deferred_cost` priority. These matter to a buyer but the documents have not established a defect, so labelling them `Issue` overstates what the source said.
 - Use a soft green card for favorable records, such as seller-reported no known issue, passed/completed/paid records, or clearly favorable solar/title facts such as no balance, no lien, no PPA, and owned system.
 - Use the default card for objective context that is neither a problem nor an advantage, such as system type, property identity, ordinary public-record facts, or descriptive measurements.
+
+A record's tone must follow its `concern_tier`: `material` maps to the concern tone, `notable` to the attention tone. Never collapse the two into one label — an age statement rendered as `Issue` reads as a defect the documents never established. A subcategory group badge reports the strongest tone it contains, so a group of notable records reads `Note`, not `Issue`.
 
 Use only card background and border color for concern/favorable emphasis. Do not use colored left-side vertical stripes on evidence cards.
 
