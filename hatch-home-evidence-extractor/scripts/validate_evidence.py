@@ -203,6 +203,89 @@ def validate_hoa_sources(
             check_summary_items(restrictions.get(key, []), f"hoa.restrictions.{key}")
 
 
+def validate_semantic_fields(data: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Checks on the fields downstream layers score from.
+
+    These three carry judgements no later layer can recover from the text. Layer 2
+    reads `statement_polarity` to tell an observed defect from a stated absence,
+    and Layer 3 reads `inspection_status` to tell an examination from a mention
+    and `subject_existence` to tell an absent feature from an unexamined one. A
+    record that leaves one unset silently falls back to keyword guessing, which
+    has misread "the report states the absence of any water leakage" as an
+    observed leak and "no preliminary list of defects exists" as no association.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    records = data.get("evidence_records", [])
+    if not isinstance(records, list):
+        return errors, warnings
+
+    version = str(data.get("schema_version") or "")
+    # Only demanded from 1.2 onward: earlier files predate the fields.
+    required = version >= "1.2"
+
+    missing_polarity: list[str] = []
+    missing_existence: list[str] = []
+    unset_inspection: list[str] = []
+    contradictions: list[str] = []
+
+    professional_types = {
+        "inspector_observation",
+        "specialist_observation",
+        "professional_opinion",
+    }
+
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        evidence_id = str(record.get("evidence_id") or "?")
+        polarity = str(record.get("statement_polarity") or "").strip().lower()
+        existence = str(record.get("subject_existence") or "").strip().lower()
+        inspection = str(record.get("inspection_status") or "").strip().lower()
+
+        if polarity in ("", "none"):
+            missing_polarity.append(evidence_id)
+        if existence == "":
+            missing_existence.append(evidence_id)
+
+        # A professional record describing a subject should say whether that
+        # subject was examined; "none" leaves it counted as neither.
+        if (
+            str(record.get("statement_type") or "") in professional_types
+            and inspection in ("", "none")
+        ):
+            unset_inspection.append(evidence_id)
+
+        # A source cannot both state a feature is absent and report examining it.
+        if existence == "reported_absent" and inspection in {
+            "inspected",
+            "partially_inspected",
+        }:
+            contradictions.append(
+                f"{evidence_id} is subject_existence=reported_absent but "
+                f"inspection_status={inspection}"
+            )
+
+    def _report(bucket: list[str], label: str) -> None:
+        if not bucket:
+            return
+        message = f"{len(bucket)} evidence records {label}: {bucket[:5]}"
+        (errors if required else warnings).append(message)
+
+    _report(missing_polarity, "have no statement_polarity, so Layer 2 will guess negation from keywords")
+    _report(missing_existence, "have no subject_existence, so Layer 3 cannot tell an absent feature from an unexamined one")
+
+    if unset_inspection:
+        warnings.append(
+            f"{len(unset_inspection)} professional records leave inspection_status unset, "
+            f"so Layer 3 counts them as neither examined nor limited: {unset_inspection[:5]}"
+        )
+
+    errors.extend(contradictions)
+    return errors, warnings
+
+
 def validate_references(data: dict[str, Any]) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -383,6 +466,10 @@ def main() -> int:
         ref_errors, ref_warnings = validate_references(data)
         errors.extend(ref_errors)
         warnings.extend(ref_warnings)
+
+        semantic_errors, semantic_warnings = validate_semantic_fields(data)
+        errors.extend(semantic_errors)
+        warnings.extend(semantic_warnings)
 
     for warning in warnings:
         print(f"WARNING: {warning}", file=sys.stderr)

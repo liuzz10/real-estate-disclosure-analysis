@@ -38,7 +38,7 @@ The HTML must be generated from `property_evidence.json` with `scripts/render_re
 ## Required References And Scripts
 
 - Read `references/evidence_taxonomy.md` before extracting evidence.
-- Use `schemas/property_evidence.schema.json` as the canonical JSON contract. Produce `schema_version: "1.1"`.
+- Use `schemas/property_evidence.schema.json` as the canonical JSON contract. Produce `schema_version: "1.2"`.
 - Run `scripts/validate_evidence.py <output-dir>/property_evidence.json` before rendering.
 - Run `scripts/render_report.py <output-dir>/property_evidence.json <output-dir>/property_evidence_report.html` after validation succeeds.
 
@@ -83,6 +83,19 @@ Examples:
    - Keep `subcategory` as a subject/topic dimension only. Do not use it for document type, report classification, workflow status, or action status such as `section_i`, `further_inspection`, `repair_authorization`, or `clearance`.
    - Use `related_topics`, `location`, `component`, `claim_response`, `claim_certainty`, `source_classifications`, `item_number`, `inspection_status`, `repair_events`, and `quoted_amounts` as independent metadata dimensions.
    - Use `claim_certainty` for certainty expressed by the source and `extraction_confidence` for confidence in the extraction. Do not merge these concepts.
+   - Set `statement_polarity` from what the source does with the subject of the record. This is a transcription of the sentence, not a judgement about the property:
+     - `affirms` — the source states the subject is present, occurred, or was observed.
+     - `negates` — the source states it is absent or did not occur, in **any** wording. Cover every form the report uses, not only a leading "no": `absence of`, `ruled out`, `neither ... nor`, `free of`, `showed none`, `: none`, `were not found`.
+     - `conditional` — the source raises it hypothetically or as a future possibility: `if`, `may`, `risk of`, `in the event of`, `to prevent`.
+     - `describes` — the record states a characteristic, identification, material, requirement, or rule without asserting presence or absence.
+     - `none` — the record carries no subject a polarity could apply to.
+     Downstream layers score concerns from this field. A record wording an absence in a form the field does not capture will be read as an observed defect.
+   - Set `subject_existence` for whether a source addressed the existence of the feature the record is about:
+     - `reported_present` — a source states the feature exists.
+     - `reported_absent` — a source was asked whether the feature exists and answered no. Use this **only** when the question is about existence. A seller answering no to a question about a *problem with* a feature is `not_addressed`, because that answer says nothing about whether the feature is there.
+     - `not_addressed` — the record does not speak to existence.
+     `reported_absent` transcribes a statement and never asserts the feature is truly absent. Downstream layers use it to skip scoring a section whose subject does not exist, so a property with no solar system is not marked down for an unexamined solar system.
+   - Set `inspection_status` from what the report says about coverage of this subject, not from whether the record sounds positive. `inspected` means the subject was examined and the record reports the result; `partially_inspected`, `not_inspected`, `not_tested`, and `inaccessible` each record a stated limit on that examination. Downstream layers measure inspection coverage from this field alone, so a record whose status is left `none` is counted as neither examined nor limited.
    - Deduplicate repeated facts by attaching multiple sources to the same evidence record only when doing so does not hide a meaningful source, date, location, component, certainty, classification, or attribution difference.
    - Preserve materially different statements as separate records and connect them with `evidence_relationships` when useful.
    - Keep `raw_source_text` short, only long enough to preserve nuance and traceability.
@@ -133,6 +146,9 @@ Before completing a run, verify:
 - raw subcategories describe property subjects/topics, not source labels or workflow states
 - recommendations are separate from observations
 - claim response, claim certainty, and extraction confidence are not conflated
+- `statement_polarity` reflects how the source words the statement, including absences phrased without a leading "no"
+- `subject_existence` is `reported_absent` only where a source was asked whether the feature exists, never where it was asked about a problem with the feature
+- `inspection_status` records what the report says about coverage, and is not left `none` on a record that reports an examination or its limits
 - location and component arrays are present, even when empty
 - source-native classifications and item numbers are preserved where stated
 - related atomic facts are connected with `evidence_relationships` rather than merged
