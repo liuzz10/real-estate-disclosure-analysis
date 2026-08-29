@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hatch Home Buyer Guidance"
+  short_description: "Two-axis section metrics, follow-up items, and cohort ranking"
+  default_prompt: "Use $hatch-home-buyer-guidance to turn a Hatch Home Layer 1 property_evidence.json and Layer 2 property_analysis.json into Layer 3 metrics scoring each section on recorded condition and disclosure completeness separately."

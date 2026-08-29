@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""Extract Layer 3 per-section metrics from one property's Layer 1 + Layer 2 output.
+
+Usage:
+    python3 extract_metrics.py <property_evidence.json> [property_analysis.json]
+                               [--out property_metrics.json]
+    python3 extract_metrics.py --self-test
+
+Reads both Layer 1 and Layer 2 and writes neither. The emitted
+`property_metrics.json` is the sole data source for the Layer 3 HTML: the
+renderer computes nothing, so the numbers a reader sees are exactly the numbers
+recorded here and can be audited against this file.
+
+Standard library only, so anyone can run it without installing anything.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from guidance_model import (  # noqa: E402
+    APPLIES,
+    NOT_APPLICABLE,
+    SCHEMA_VERSION,
+    UNDETERMINED,
+    CONDITION_BANDS,
+    DISCLOSURE_BANDS,
+    COMPONENT_TERMS,
+    EXPECTED_COVERAGE,
+    band_for,
+    build_condition_axis,
+    build_disclosure_axis,
+    build_key_factors,
+    covered_components,
+    expected_components,
+    expected_source,
+    is_inspection_limitation_record,
+    is_low_confidence_record,
+    is_professional_record,
+    is_roof_component,
+    is_seller_record,
+    is_uncertain_record,
+    normalize_property_type,
+    scores_condition,
+    section_applicability,
+    summarize_remaining_life,
+)
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def check_pairing(evidence: dict[str, Any], analysis: dict[str, Any]) -> list[str]:
+    """Confirm the two inputs describe the same extraction.
+
+    Layer 2 finding fields point into Layer 1 by evidence id. Pairing an
+    analysis with a re-extracted evidence file silently misresolves those
+    pointers, so a mismatch is refused rather than reported as a warning.
+    """
+    source = analysis.get("source", {}) or {}
+    problems: list[str] = []
+
+    expected_records = source.get("evidence_record_count")
+    actual_records = len(evidence.get("evidence_records", []) or [])
+    if expected_records is not None and int(expected_records) != actual_records:
+        problems.append(
+            f"analysis was built from {expected_records} evidence records, "
+            f"this evidence file has {actual_records}"
+        )
+
+    expected_generated = _text(source.get("extraction_generated_at"))
+    actual_generated = _text((evidence.get("extraction_metadata", {}) or {}).get("generated_at"))
+    if expected_generated and actual_generated and expected_generated != actual_generated:
+        problems.append(
+            f"analysis was built from an extraction generated at {expected_generated}, "
+            f"this evidence file was generated at {actual_generated}"
+        )
+
+    return problems
+
+
+def collect_section_metrics(
+    evidence: dict[str, Any],
+    analysis: dict[str, Any],
+    property_type: str = "",
+) -> list[dict[str, Any]]:
+    """One metrics row per section in the Layer 2 taxonomy."""
+    section_index = analysis.get("section_index", {}) or {}
+    order: list[str] = list(section_index.get("order") or [])
+    labels: dict[str, str] = dict(section_index.get("labels") or {})
+
+    categories_by_key = {
+        _text(item.get("key")): item for item in analysis.get("categories", []) or []
+    }
+    display = analysis.get("evidence_display", {}) or {}
+    records_by_id = {
+        _text(record.get("evidence_id")): record
+        for record in evidence.get("evidence_records", []) or []
+        if _text(record.get("evidence_id"))
+    }
+
+    # Group every input by the section Layer 2 assigned it to. Layer 3 never
+    # reassigns a record: the section taxonomy belongs to Layer 2 and a second
+    # mapping here would drift from the report the reader has in front of them.
+    records_by_section: dict[str, list[dict[str, Any]]] = {key: [] for key in order}
+    for evidence_id, view in display.items():
+        section = _text(view.get("section"))
+        record = records_by_id.get(_text(evidence_id))
+        if record is None or section not in records_by_section:
+            continue
+        records_by_section[section].append(record)
+
+    findings_by_section: dict[str, list[dict[str, Any]]] = {key: [] for key in order}
+    for finding in analysis.get("findings", []) or []:
+        section = _text(finding.get("primary_section"))
+        if section in findings_by_section:
+            findings_by_section[section].append(finding)
+
+    questions_by_section: dict[str, list[dict[str, Any]]] = {key: [] for key in order}
+    for item in analysis.get("open_questions", []) or []:
+        section = _text(item.get("section"))
+        if section in questions_by_section:
+            questions_by_section[section].append(item)
+
+    differences_by_section: dict[str, set[str]] = {key: set() for key in order}
+    for item in analysis.get("cross_document_differences", []) or []:
+        difference_id = _text(item.get("difference_id")) or _text(item.get("topic"))
+        for section in item.get("sections", []) or []:
+            key = _text(section)
+            if key in differences_by_section:
+                differences_by_section[key].add(difference_id)
+
+    rows: list[dict[str, Any]] = []
+    for section_key in order:
+        category = categories_by_key.get(section_key)
+        records = records_by_section.get(section_key, [])
+        findings = findings_by_section.get(section_key, [])
+        questions = questions_by_section.get(section_key, [])
+        differences = differences_by_section.get(section_key, set())
+
+        state, reason = section_applicability(section_key, category, len(records))
+
+        professional = [item for item in records if is_professional_record(item)]
+        seller = [item for item in records if is_seller_record(item)]
+        limitations = [item for item in records if is_inspection_limitation_record(item)]
+
+        tones = Counter(
+            _text((display.get(_text(item.get("evidence_id"))) or {}).get("tone"))
+            for item in records
+        )
+        repair_recommended = sum(
+            1
+            for item in records
+            if (display.get(_text(item.get("evidence_id"))) or {}).get("repair_recommended")
+        )
+
+        condition_counts = {
+            "significant_concern_findings": sum(
+                1 for item in findings if _text(item.get("status")) == "significant_concern"
+            ),
+            "notable_findings": sum(
+                1 for item in findings if _text(item.get("status")) == "notable"
+            ),
+            "issue_records": tones.get("concern", 0) + tones.get("mixed", 0),
+            "attention_records": tones.get("attention", 0),
+            "safety_findings": sum(1 for item in findings if item.get("safety_related")),
+            "repair_recommended_records": repair_recommended,
+        }
+
+        disclosure_counts = {
+            "open_questions": len(questions),
+            "unresolved_findings": sum(
+                1 for item in findings if _text(item.get("status")) == "unresolved"
+            ),
+            "source_differences": len(differences),
+            "low_confidence_records": sum(1 for item in records if is_low_confidence_record(item)),
+            "uncertain_records": sum(1 for item in records if is_uncertain_record(item)),
+        }
+
+        row: dict[str, Any] = {
+            "section": section_key,
+            "label": labels.get(section_key, section_key),
+            "applicability": state,
+            "applicability_reason": reason,
+            # Layer 2's own words, carried through so the two reports agree.
+            "layer2_status": _text((category or {}).get("status")) or None,
+            "layer2_phrase": _text((category or {}).get("phrase")) or None,
+            "layer2_evidence_strength": _text((category or {}).get("evidence_strength")) or None,
+            "layer2_repair_signal": _text((category or {}).get("repair_cost_signal")) or None,
+            "evidence_records": len(records),
+            "professional_records": len(professional),
+            "seller_records": len(seller),
+            "inspection_limitation_records": len(limitations),
+            "finding_count": len(findings),
+        }
+
+        # Which components a reader would expect this section to address, and
+        # which of them a professional record actually did. Counting only the
+        # limitations a report happens to state leaves a silent gap invisible.
+        expected = expected_components(section_key)
+        if expected:
+            covered, not_covered = covered_components(section_key, records)
+            source_key, source_label = expected_source(section_key, property_type)
+            row["coverage"] = {
+                "expected_count": len(expected),
+                "covered_count": len(covered),
+                "ratio": round(len(covered) / len(expected), 2),
+                "covered": covered,
+                "not_covered": not_covered,
+                "expected_source": source_key,
+                "expected_source_label": source_label,
+            }
+        else:
+            row["coverage"] = None
+
+        # A section that does not apply, or whose applicability the documents do
+        # not establish, is reported without scores. Scoring it would turn an
+        # absent feature into a deficiency.
+        if state != APPLIES:
+            row["condition"] = None
+            row["disclosure"] = None
+            rows.append(row)
+            continue
+
+        if scores_condition(section_key):
+            condition = build_condition_axis(condition_counts)
+            slug, label = band_for(condition["score"], CONDITION_BANDS)
+            condition["band"] = slug
+            condition["band_label"] = label
+            row["condition"] = condition
+        else:
+            row["condition"] = None
+            row["condition_omitted_reason"] = (
+                "This section describes records around the transaction, not the "
+                "physical condition of the dwelling."
+            )
+
+        coverage_row = row.get("coverage") or {}
+        disclosure = build_disclosure_axis(
+            disclosure_counts,
+            len(records),
+            len(professional),
+            len(limitations),
+            coverage_ratio=coverage_row.get("ratio"),
+            coverage_covered=coverage_row.get("covered_count"),
+            coverage_expected=coverage_row.get("expected_count"),
+        )
+        slug, label = band_for(disclosure["score"], DISCLOSURE_BANDS)
+        disclosure["band"] = slug
+        disclosure["band_label"] = label
+        row["disclosure"] = disclosure
+
+        rows.append(row)
+
+    return rows
+
+
+def build_metrics(
+    evidence: dict[str, Any],
+    analysis: dict[str, Any],
+) -> dict[str, Any]:
+    """The complete Layer 3 metrics artifact for one property."""
+    prop = evidence.get("property", {}) or {}
+    property_type = _text(prop.get("property_type"))
+    sections = collect_section_metrics(evidence, analysis, property_type)
+
+    scored_condition = [
+        row["condition"]["score"] for row in sections if row.get("condition")
+    ]
+    scored_disclosure = [
+        row["disclosure"]["score"] for row in sections if row.get("disclosure")
+    ]
+
+    def _mean(values: list[int]) -> int | None:
+        return round(sum(values) / len(values)) if values else None
+
+    # Property-level figures are the mean of the sections that were scored, per
+    # axis. The two are never combined: a property can be well documented and
+    # in poor condition, or the reverse, and one number cannot say which.
+    property_summary = {
+        "condition_score": _mean(scored_condition),
+        "disclosure_score": _mean(scored_disclosure),
+        "sections_total": len(sections),
+        "sections_scored_condition": len(scored_condition),
+        "sections_scored_disclosure": len(scored_disclosure),
+        "sections_not_applicable": sum(
+            1 for row in sections if row["applicability"] == NOT_APPLICABLE
+        ),
+        "sections_undetermined": sum(
+            1 for row in sections if row["applicability"] == UNDETERMINED
+        ),
+    }
+    for axis, bands in (("condition", CONDITION_BANDS), ("disclosure", DISCLOSURE_BANDS)):
+        score = property_summary[f"{axis}_score"]
+        if score is None:
+            property_summary[f"{axis}_band"] = None
+            property_summary[f"{axis}_band_label"] = None
+        else:
+            slug, label = band_for(score, bands)
+            property_summary[f"{axis}_band"] = slug
+            property_summary[f"{axis}_band_label"] = label
+
+    # Cohort keys. A percentile is only meaningful among comparable properties: a
+    # 2016 condominium and a 1950s detached house do not share a structure
+    # baseline, and most of a condominium's envelope is association property that
+    # never appears in a unit inspection. property_type is normalized because
+    # Layer 1 records it as the source words it, and comparing on that free text
+    # would give every property a cohort of one.
+    cohort = {
+        "property_type": normalize_property_type(property_type) or None,
+        "property_type_stated": property_type or None,
+        "year_built": prop.get("year_built"),
+        "county": _text(prop.get("county")) or None,
+    }
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "property": {
+            "address": _text(prop.get("address")) or None,
+            "apn": _text(prop.get("apn")) or None,
+        },
+        "cohort": cohort,
+        "source": {
+            "layer1_schema_version": _text(evidence.get("schema_version")) or None,
+            "layer2_schema_version": _text(analysis.get("schema_version")) or None,
+            "extraction_generated_at": _text(
+                (evidence.get("extraction_metadata", {}) or {}).get("generated_at")
+            ) or None,
+            "analysis_generated_at": _text(analysis.get("generated_at")) or None,
+            "evidence_record_count": len(evidence.get("evidence_records", []) or []),
+            "document_count": len(evidence.get("documents", []) or []),
+        },
+        "property_summary": property_summary,
+        # Continuous quantities the documents state outright, kept apart from the
+        # two scored axes. Years are compared as years; converting them to a
+        # 0-100 score would add our judgement to a figure already quantified.
+        "key_factors": build_key_factors(
+            evidence.get("evidence_records", []) or [], property_type
+        ),
+        "sections": sections,
+        # Presentation values the renderer reads instead of deriving. Keeping the
+        # bands and axis descriptions here means the HTML cannot label a score
+        # differently from the artifact it came from.
+        "axis_index": {
+            "condition": {
+                "label": "Recorded Condition",
+                "question": "What do the documents record about the state of this section?",
+                "bands": [
+                    {"floor": floor, "band": slug, "label": label}
+                    for floor, slug, label in CONDITION_BANDS
+                ],
+            },
+            "disclosure": {
+                "label": "Disclosure Completeness",
+                "question": "How well documented is this section?",
+                "bands": [
+                    {"floor": floor, "band": slug, "label": label}
+                    for floor, slug, label in DISCLOSURE_BANDS
+                ],
+            },
+        },
+    }
+
+
+def run_self_test() -> int:
+    """Verify the applicability and scoring rules on synthetic input."""
+    failures = 0
+    print("Layer 3 metrics self-test")
+    print("=" * 60)
+
+    # A conditional section with no evidence must not be scored as a gap.
+    state, reason = section_applicability("hoa", None, 0)
+    if state != UNDETERMINED:
+        print(f"  FAIL  absent HOA scored as {state}, expected {UNDETERMINED}")
+        failures += 1
+    else:
+        print(f"  ok    absent HOA is {state}, not a deduction")
+
+    # Layer 2 calling a category N/A must be honoured.
+    state, _ = section_applicability("solar", {"status": "not_applicable"}, 0)
+    if state != NOT_APPLICABLE:
+        print(f"  FAIL  Layer 2 N/A not honoured: got {state}")
+        failures += 1
+    else:
+        print("  ok    Layer 2 not_applicable is honoured")
+
+    # A universal section with no evidence is a documentation gap.
+    state, _ = section_applicability("roof_attic", None, 0)
+    if state != APPLIES:
+        print(f"  FAIL  undocumented roof scored as {state}, expected {APPLIES}")
+        failures += 1
+    else:
+        print("  ok    undocumented roof still applies (a gap, not an absence)")
+
+    # An unexamined section must not score well on disclosure just because
+    # nothing adverse was written down.
+    clean = build_condition_axis({})
+    unexamined = build_disclosure_axis({}, evidence_count=0, professional_count=0)
+    if clean["score"] != 100:
+        print(f"  FAIL  a section with nothing recorded scored {clean['score']} on condition")
+        failures += 1
+    elif unexamined["score"] >= 85:
+        print(f"  FAIL  an unexamined section scored {unexamined['score']} on disclosure")
+        failures += 1
+    else:
+        print(
+            f"  ok    nothing recorded: condition {clean['score']}, "
+            f"disclosure {unexamined['score']} (the axes disagree, as intended)"
+        )
+
+    # Seller-only documentation is thin however many answers it contains.
+    seller_only = build_disclosure_axis({}, evidence_count=12, professional_count=0)
+    inspected = build_disclosure_axis({}, evidence_count=12, professional_count=4)
+    if seller_only["score"] >= inspected["score"]:
+        print("  FAIL  seller-only documentation scored as well as an inspected section")
+        failures += 1
+    else:
+        print(
+            f"  ok    seller-only {seller_only['score']} < inspected "
+            f"{inspected['score']} on disclosure"
+        )
+
+    # Deductions are capped, so a thoroughly documented section cannot bottom out.
+    many = build_condition_axis({"attention_records": 40})
+    if many["score"] <= 0:
+        print("  FAIL  deduction cap did not hold; score bottomed out at 0")
+        failures += 1
+    elif not any(item["capped"] for item in many["deductions"]):
+        print("  FAIL  a capped deduction was not marked as capped")
+        failures += 1
+    else:
+        print(f"  ok    40 notes cap out at score {many['score']}, marked capped")
+
+    # Every lost point must be attributable.
+    audited = build_condition_axis({"significant_concern_findings": 1, "notable_findings": 2})
+    if audited["score"] + sum(d["points"] for d in audited["deductions"]) != 100:
+        print("  FAIL  deductions do not account for the score")
+        failures += 1
+    else:
+        print(f"  ok    score {audited['score']} fully attributable to its deductions")
+
+    # A records-only section carries no condition axis.
+    if scores_condition("title_liens_taxes"):
+        print("  FAIL  a title section was given a condition score")
+        failures += 1
+    else:
+        print("  ok    records-only sections carry no condition score")
+
+    # An owner-facing restriction is not an inspection limit. Only the party
+    # performing an inspection can declare its scope, so a professional
+    # statement type is required and HOA or title wording must not match.
+    owner_restrictions = [
+        {"statement_type": "hoa_record", "subcategory": "pet_restrictions"},
+        {"statement_type": "hoa_record", "subcategory": "rental_restrictions"},
+        {"statement_type": "hoa_record", "subcategory": "parking_and_garage_restrictions"},
+        {"statement_type": "title_record", "subcategory": "affordable_housing_restriction"},
+        {"statement_type": "seller_report", "subcategory": "deed_restrictions"},
+    ]
+    misread = [
+        item["subcategory"]
+        for item in owner_restrictions
+        if is_inspection_limitation_record(item)
+    ]
+    if misread:
+        print(f"  FAIL  owner restrictions read as inspection limits: {misread}")
+        failures += 1
+    else:
+        print("  ok    owner restrictions are not counted as inspection limits")
+
+    real_limits = [
+        {"statement_type": "inspector_observation", "subcategory": "roof_inspection_limitation"},
+        {"statement_type": "inspector_observation", "subcategory": "cooling_inspection_limitation"},
+        {"statement_type": "specialist_observation", "subcategory": "inspection_limitations"},
+        {"statement_type": "specialist_observation", "subcategory": "wdo_roof_scope_exclusion"},
+        {"statement_type": "specialist_observation", "subcategory": "lead_paint_testing_scope"},
+    ]
+    unmatched = [
+        item["subcategory"]
+        for item in real_limits
+        if not is_inspection_limitation_record(item)
+    ]
+    if unmatched:
+        print(f"  FAIL  professional inspection limits not detected: {unmatched}")
+        failures += 1
+    else:
+        print(f"  ok    all {len(real_limits)} professional inspection limits detected")
+
+    # A section written about but never examined must not outscore one that was
+    # examined, and must be stated as such rather than left to a number.
+    examined = build_disclosure_axis({}, evidence_count=6, professional_count=4, limitation_count=0)
+    partial = build_disclosure_axis({}, evidence_count=6, professional_count=4, limitation_count=2)
+    written_only = build_disclosure_axis({}, evidence_count=6, professional_count=2, limitation_count=2)
+    ordered = examined["score"] > partial["score"] > written_only["score"]
+    states = (
+        examined["examination"],
+        partial["examination"],
+        written_only["examination"],
+    )
+    if not ordered:
+        print(
+            f"  FAIL  examination coverage not ordered: examined {examined['score']}, "
+            f"partial {partial['score']}, written-only {written_only['score']}"
+        )
+        failures += 1
+    elif states != ("examined", "partially_examined", "documented_only"):
+        print(f"  FAIL  examination states wrong: {states}")
+        failures += 1
+    else:
+        print(
+            f"  ok    examined {examined['score']} > partly examined {partial['score']} "
+            f"> written about only {written_only['score']}"
+        )
+
+    # A section with no professional record at all is still the worst case, and
+    # a written-about-only section is no better than that.
+    none_at_all = build_disclosure_axis({}, evidence_count=6, professional_count=0, limitation_count=0)
+    if written_only["score"] > none_at_all["score"]:
+        print(
+            f"  FAIL  written-about-only {written_only['score']} outscored "
+            f"no professional record {none_at_all['score']}"
+        )
+        failures += 1
+    else:
+        print("  ok    written about only scores no better than never examined")
+
+    # A key factor is a continuous quantity, compared as the source states it.
+    # Both the weighted average and the shortest component are reported: two
+    # properties can share an average while one has a component due far sooner.
+    roof_components = [
+        {"name": "Flat Roofs", "useful_life_years": 20, "remaining_years": 10, "replacement_cost": 793000},
+        {"name": "Comp Shingle Roof", "useful_life_years": 25, "remaining_years": 15, "replacement_cost": 555000},
+        {"name": "Metal Roofs", "useful_life_years": 40, "remaining_years": 30, "replacement_cost": 93350},
+    ]
+    life = summarize_remaining_life(roof_components)
+    expected_weighted = round(
+        (10 * 793000 + 15 * 555000 + 30 * 93350) / (793000 + 555000 + 93350), 1
+    )
+    if life["weighted_average_years"] != expected_weighted:
+        print(f"  FAIL  weighted life {life['weighted_average_years']}, expected {expected_weighted}")
+        failures += 1
+    elif life["shortest_component_years"] != 10:
+        print(f"  FAIL  shortest component {life['shortest_component_years']}, expected 10")
+        failures += 1
+    else:
+        print(
+            f"  ok    roof life weighted {life['weighted_average_years']}y, "
+            f"shortest {life['shortest_component_years']}y, both reported"
+        )
+
+    # An unweighted mean would let a trash-enclosure roof count as much as the
+    # main roof plane, so the weighting must actually change the result.
+    unweighted = sum(item["remaining_years"] for item in roof_components) / len(roof_components)
+    if abs(life["weighted_average_years"] - unweighted) < 0.5:
+        print(f"  FAIL  weighting had no effect: {life['weighted_average_years']} vs {unweighted}")
+        failures += 1
+    else:
+        print(f"  ok    cost weighting changes the result ({unweighted:.1f}y unweighted)")
+
+    # An enclosure carries a roof but is not the dwelling's roof.
+    if is_roof_component("Trash Enclosure Roof"):
+        print("  FAIL  a trash enclosure roof was counted as the dwelling roof")
+        failures += 1
+    elif not is_roof_component("Comp Shingle Roof"):
+        print("  FAIL  a shingle roof was not recognised as a roof component")
+        failures += 1
+    else:
+        print("  ok    enclosure roofs excluded, dwelling roofs included")
+
+    # An absent factor is null, never zero: a detached house has no reserve study.
+    absent = build_key_factors([], "Single Family Residence")
+    roof_absent = absent["roof_remaining_life"]
+    if roof_absent["weighted_average_years"] is not None:
+        print(f"  FAIL  missing roof life became {roof_absent['weighted_average_years']!r}")
+        failures += 1
+    elif absent["property_type_key"] != "single_family":
+        print(f"  FAIL  property type key wrong: {absent['property_type_key']!r}")
+        failures += 1
+    else:
+        print("  ok    an unavailable factor is null, not zero")
+
+    # A free-text property type must reduce to a comparison key, or every
+    # property forms a cohort of one and no percentile is ever possible.
+    type_cases = [
+        ("Condominium (townhouse-style), Unit No. 18 in Building 604", "condominium"),
+        ("Single Family Residence", "single_family"),
+        ("Townhome", "townhouse"),
+        ("Detached SFR", "single_family"),
+    ]
+    wrong = [
+        (raw, normalize_property_type(raw))
+        for raw, want in type_cases
+        if normalize_property_type(raw) != want
+    ]
+    if wrong:
+        print(f"  FAIL  property type not normalized: {wrong}")
+        failures += 1
+    else:
+        print(f"  ok    all {len(type_cases)} property types reduce to a cohort key")
+
+    # Expected coverage must be more granular than the section taxonomy, or it
+    # cannot see inside a section, and every component needs match terms.
+    sections_with_coverage = [key for key in EXPECTED_COVERAGE]
+    thin = [key for key in sections_with_coverage if len(EXPECTED_COVERAGE[key]) < 4]
+    untermed = [
+        component
+        for key in sections_with_coverage
+        for component in EXPECTED_COVERAGE[key]
+        if not COMPONENT_TERMS.get(component)
+    ]
+    if thin:
+        print(f"  FAIL  sections with fewer than 4 expected components: {thin}")
+        failures += 1
+    elif untermed:
+        print(f"  FAIL  expected components with no match terms: {untermed[:5]}")
+        failures += 1
+    else:
+        total = sum(len(EXPECTED_COVERAGE[key]) for key in sections_with_coverage)
+        print(
+            f"  ok    {total} expected components across {len(sections_with_coverage)} "
+            "sections, all with match terms"
+        )
+
+    # Coverage must affect the score, or the expected-component list is decoration.
+    full = build_disclosure_axis({}, 6, 4, 0, coverage_ratio=1.0, coverage_covered=6, coverage_expected=6)
+    most = build_disclosure_axis({}, 6, 4, 0, coverage_ratio=0.67, coverage_covered=4, coverage_expected=6)
+    half = build_disclosure_axis({}, 6, 4, 0, coverage_ratio=0.33, coverage_covered=2, coverage_expected=6)
+    zero = build_disclosure_axis({}, 6, 4, 0, coverage_ratio=0.0, coverage_covered=0, coverage_expected=6)
+    if not (full["score"] > most["score"] > half["score"] > zero["score"]):
+        print(
+            f"  FAIL  coverage not monotonic: 6/6={full['score']} 4/6={most['score']} "
+            f"2/6={half['score']} 0/6={zero['score']}"
+        )
+        failures += 1
+    else:
+        print(
+            f"  ok    coverage moves the score: 6/6={full['score']} 4/6={most['score']} "
+            f"2/6={half['score']} 0/6={zero['score']}"
+        )
+
+    # A section covering nothing is no better documented than one with no
+    # professional record at all.
+    no_pro = build_disclosure_axis({}, 6, 0, 0)
+    if zero["score"] > no_pro["score"]:
+        print(f"  FAIL  zero coverage {zero['score']} outscored no professional {no_pro['score']}")
+        failures += 1
+    else:
+        print("  ok    zero coverage scores no better than no professional record")
+
+    # A section with no expected-component list must not be deducted for coverage.
+    unlisted = build_disclosure_axis({}, 6, 4, 0, coverage_ratio=None)
+    if any(d["metric"] == "expected_components_not_examined" for d in unlisted["deductions"]):
+        print("  FAIL  a section with no expected list was deducted for coverage")
+        failures += 1
+    else:
+        print("  ok    sections with no expected list carry no coverage deduction")
+
+    print()
+    print("SELF-TEST FAILED" if failures else "SELF-TEST PASSED")
+    return 1 if failures else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Extract Layer 3 per-section metrics from Layer 1 and Layer 2 output.",
+    )
+    parser.add_argument("evidence_path", nargs="?", help="Path to property_evidence.json")
+    parser.add_argument(
+        "analysis_path",
+        nargs="?",
+        help="Path to property_analysis.json (defaults to beside the evidence file)",
+    )
+    parser.add_argument("--out", help="Output path (defaults to property_metrics.json beside the input)")
+    parser.add_argument("--self-test", action="store_true", help="Run the built-in guard checks")
+    args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
+
+    if not args.evidence_path:
+        parser.error("evidence_path is required unless --self-test is given")
+
+    evidence_path = Path(args.evidence_path)
+    if not evidence_path.is_file():
+        print(f"error: no such file: {evidence_path}", file=sys.stderr)
+        return 1
+
+    analysis_path = (
+        Path(args.analysis_path)
+        if args.analysis_path
+        else evidence_path.with_name("property_analysis.json")
+    )
+    if not analysis_path.is_file():
+        print(
+            f"error: no Layer 2 analysis at {analysis_path}\n"
+            "Run hatch-home-property-analysis with --emit-analysis first.",
+            file=sys.stderr,
+        )
+        return 1
+
+    evidence = load_json(evidence_path)
+    analysis = load_json(analysis_path)
+
+    problems = check_pairing(evidence, analysis)
+    if problems:
+        print("error: the analysis and evidence files describe different extractions:", file=sys.stderr)
+        for item in problems:
+            print(f"  - {item}", file=sys.stderr)
+        print("Re-run Layer 2 against this evidence file before extracting metrics.", file=sys.stderr)
+        return 1
+
+    metrics = build_metrics(evidence, analysis)
+    out_path = Path(args.out) if args.out else evidence_path.with_name("property_metrics.json")
+    out_path.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {out_path}")
+
+    summary = metrics["property_summary"]
+    print(
+        f"  Recorded condition:      {summary['condition_score']} "
+        f"({summary['condition_band_label']}) over {summary['sections_scored_condition']} sections"
+    )
+    print(
+        f"  Disclosure completeness: {summary['disclosure_score']} "
+        f"({summary['disclosure_band_label']}) over {summary['sections_scored_disclosure']} sections"
+    )
+    print(
+        f"  Not scored: {summary['sections_not_applicable']} not applicable, "
+        f"{summary['sections_undetermined']} undetermined"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
