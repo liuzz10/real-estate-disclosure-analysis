@@ -81,10 +81,66 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+# Conditional sections whose subject a disclosure form asks about by name. When a
+# form asks "does the property have X" and the answer is no, the package has
+# addressed X's existence rather than left it unexamined -- which is a different
+# situation from a form that never asks.
+#
+# The subject names are the generic vocabulary Layer 1 uses for the thing itself,
+# matched against the subcategory and the normalized fact.
+SUBJECT_EXISTENCE_TERMS: dict[str, tuple[str, ...]] = {
+    "solar": ("solar", "photovoltaic"),
+    "hvac": ("hvac", "air conditioning", "heating", "cooling"),
+    "water_heater": ("water heater",),
+    # HOA is deliberately absent. Whether an association exists is established by
+    # the presence of governing documents and an assessment, not by a single form
+    # answer, and an over-eager match here read "no preliminary list of defects
+    # exists" as "no association exists".
+}
+
+
+def _states_subject_absent(section_key: str, records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A record in which a source addressed whether the subject exists, and said no.
+
+    Reads Layer 1's `subject_existence`, which is the extractor's own reading of
+    whether a source spoke to the feature existing. The value is named
+    `reported_absent` rather than `absent` because it transcribes a statement: a
+    seller answering "no" reports the limit of their knowledge, not a professional
+    confirmation, and the reason string carries that caveat to the reader.
+
+    A subcategory-shape fallback covers schema 1.1 files. That fallback is
+    guesswork and has been wrong: matching the word "exists" in the fact text once
+    read "no preliminary list of defects exists" as "no association exists",
+    turning a property with a monthly assessment and forty-five HOA records into a
+    property with no HOA. It is therefore restricted to subcategories that name the
+    subject and say the record is about its existence.
+    """
+    for record in records:
+        existence = _text(record.get("subject_existence")).lower()
+        if existence == "reported_absent":
+            return record
+        if existence in {"reported_present", "not_addressed"}:
+            continue
+
+        # No subject_existence recorded: fall back to the subcategory shape.
+        terms = SUBJECT_EXISTENCE_TERMS.get(section_key)
+        if not terms:
+            continue
+        if _text(record.get("claim_response")).lower() != "no":
+            continue
+        subcategory = _text(record.get("subcategory")).replace("_", " ").lower()
+        if not any(word in subcategory for word in ("existence", "presence")):
+            continue
+        if any(term in subcategory for term in terms):
+            return record
+    return None
+
+
 def section_applicability(
     section_key: str,
     category: dict[str, Any] | None,
     evidence_count: int,
+    records: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """Whether a section applies, and the reason, from Layer 2 output only.
 
@@ -96,6 +152,21 @@ def section_applicability(
     # Layer 2 already decided the category does not apply to this property.
     if status == "not_applicable":
         return NOT_APPLICABLE, "Layer 2 marked this category not applicable to the property."
+
+    # A conditional section whose subject a form addressed and reported absent.
+    # Checked before the evidence count, because records that discuss a feature
+    # belonging to another unit still count as evidence assigned to the section
+    # and would otherwise make an absent feature look examinable.
+    if section_key in CONDITIONAL_SECTIONS:
+        absent = _states_subject_absent(section_key, records or [])
+        if absent is not None:
+            return (
+                NOT_APPLICABLE,
+                "A disclosure form asked whether this feature exists and the answer was no "
+                f"({_text(absent.get('evidence_id')) or 'see package'}), so there is nothing "
+                "here to examine. This reports what the form states; it is not a professional "
+                "confirmation of absence.",
+            )
 
     if evidence_count > 0:
         return APPLIES, "The package contains evidence assigned to this section."
@@ -178,6 +249,23 @@ def is_uncertain_record(record: dict[str, Any]) -> bool:
 # requiring a professional statement type separates the two cleanly.
 # --------------------------------------------------------------------------
 
+# Layer 1 inspection_status values that mean a professional did not fully examine
+# the subject. Read from the field rather than inferred: on one package a
+# subcategory-pattern test disagreed with inspection_status on nineteen of
+# twenty-four records, missing sixteen limitations and inventing three.
+NOT_FULLY_EXAMINED_STATUSES = {
+    "not_inspected",
+    "not_tested",
+    "inaccessible",
+    "partially_inspected",
+}
+
+# Statuses that mean the subject was examined and the record reports the result.
+EXAMINED_STATUSES = {"inspected"}
+
+# Kept only as a fallback for schema 1.1 files, which carry no usable
+# inspection_status on every record. Matching a subcategory's shape is guesswork:
+# "wdo_report_scope" ends in _scope but Layer 1 marked that record "inspected".
 _LIMITATION_SUBCATEGORY = re.compile(
     r"(?:^|_)inspection_limitations?(?:$|_)"
     r"|_limitations?$"
@@ -189,13 +277,23 @@ _LIMITATION_SUBCATEGORY = re.compile(
 )
 
 
-def is_inspection_limitation_record(record: dict[str, Any]) -> bool:
-    """A professional stating what their inspection did not cover.
+def inspection_status(record: dict[str, Any]) -> str:
+    return _text(record.get("inspection_status")).lower()
 
-    Requires a professional statement type, so an owner-facing restriction
-    recorded by an HOA or a title report is never counted as an inspection gap.
+
+def is_inspection_limitation_record(record: dict[str, Any]) -> bool:
+    """A professional record whose subject was not fully examined.
+
+    Reads Layer 1's inspection_status, which is the extractor's own reading of
+    what the report said about coverage. The subcategory pattern is used only when
+    a record carries no status, so a schema 1.1 file still produces metrics.
     """
     if not is_professional_record(record):
+        return False
+    status = inspection_status(record)
+    if status in NOT_FULLY_EXAMINED_STATUSES:
+        return True
+    if status in EXAMINED_STATUSES or status == "not_applicable":
         return False
     return bool(_LIMITATION_SUBCATEGORY.search(_text(record.get("subcategory"))))
 
@@ -524,10 +622,15 @@ def covered_components(
     section_key: str,
     records: list[dict[str, Any]],
 ) -> tuple[list[str], list[str]]:
-    """Which expected components a professional record actually addressed.
+    """Which expected components a professional record actually examined.
 
-    Only professional records count, and a record that merely states the section
-    was not examined does not cover anything. Returns (covered, not_covered).
+    A record counts only when Layer 1 marked it `inspected`. Mentioning a
+    component is not examining it: "the panel cover was not removed", "the buyer
+    should have the panel evaluated", and "the reserve study lists the panel for
+    replacement" all name the panel while establishing nothing about its
+    condition, and a term match alone accepted all three.
+
+    Returns (covered, not_covered).
     """
     expected = expected_components(section_key)
     if not expected:
@@ -536,7 +639,7 @@ def covered_components(
     examining = [
         record
         for record in records
-        if is_professional_record(record) and not is_inspection_limitation_record(record)
+        if is_professional_record(record) and _record_examined(record)
     ]
     haystacks = [_record_haystack(record) for record in examining]
 
@@ -547,6 +650,23 @@ def covered_components(
             covered.append(component)
     not_covered = [item for item in expected if item not in covered]
     return covered, not_covered
+
+
+def _record_examined(record: dict[str, Any]) -> bool:
+    """Whether this record reports the result of an examination.
+
+    `partially_inspected` counts: the record does report what was seen, and its
+    incompleteness is already deducted as an inspection limitation. Treating it as
+    no coverage at all would deduct the same gap twice.
+    """
+    status = inspection_status(record)
+    if status in {"inspected", "partially_inspected"}:
+        return True
+    if status in {"not_inspected", "not_tested", "inaccessible", "not_applicable"}:
+        return False
+    # No status recorded: fall back to the older test so a schema 1.1 file still
+    # produces coverage figures.
+    return not _LIMITATION_SUBCATEGORY.search(_text(record.get("subcategory")))
 
 
 # --------------------------------------------------------------------------

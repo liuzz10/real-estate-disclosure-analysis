@@ -152,7 +152,7 @@ def collect_section_metrics(
         questions = questions_by_section.get(section_key, [])
         differences = differences_by_section.get(section_key, set())
 
-        state, reason = section_applicability(section_key, category, len(records))
+        state, reason = section_applicability(section_key, category, len(records), records)
 
         professional = [item for item in records if is_professional_record(item)]
         seller = [item for item in records if is_seller_record(item)]
@@ -668,6 +668,55 @@ def run_self_test() -> int:
         failures += 1
     else:
         print("  ok    sections with no expected list carry no coverage deduction")
+
+    # A form that asks whether a feature exists, answered no, makes the section
+    # not applicable: there is nothing to examine and a coverage deduction would
+    # penalise the package for a feature the property does not have.
+    solar_absent = [{
+        "evidence_id": "EV-191",
+        "claim_response": "no",
+        "subcategory": "solar_system_existence",
+        "normalized_fact": "The seller answered No to awareness of the existence of a solar power system.",
+    }]
+    state, reason = section_applicability("solar", None, len(solar_absent), solar_absent)
+    if state != NOT_APPLICABLE:
+        print(f"  FAIL  a form-stated absent solar system scored as {state}")
+        failures += 1
+    elif "not a professional confirmation" not in reason:
+        print("  FAIL  the reason does not qualify the form answer")
+        failures += 1
+    else:
+        print("  ok    a form-stated absent feature is not applicable, with the caveat recorded")
+
+    # But a record whose subcategory merely contains "exists" must not be read as
+    # the subject being absent. This one turned a property with a monthly
+    # assessment and forty-five HOA records into a property with no HOA.
+    hoa_defects = [{
+        "evidence_id": "EV-045",
+        "claim_response": "no",
+        "subcategory": "common_area_defect_notices",
+        "normalized_fact": "HOA demand answers No to whether a preliminary list of defects exists.",
+    }]
+    state, _ = section_applicability("hoa", None, len(hoa_defects), hoa_defects)
+    if state != APPLIES:
+        print(f"  FAIL  'no list of defects exists' read as no HOA: got {state}")
+        failures += 1
+    else:
+        print("  ok    a defect-notice answer does not make the HOA section inapplicable")
+
+    # A condition problem with a feature is not the feature being absent.
+    heater_leak = [{
+        "evidence_id": "EV-900",
+        "claim_response": "no",
+        "subcategory": "water_heater_condition",
+        "normalized_fact": "No awareness of a leak at the water heater.",
+    }]
+    state, _ = section_applicability("water_heater", None, len(heater_leak), heater_leak)
+    if state != APPLIES:
+        print(f"  FAIL  a water heater condition answer read as no water heater: {state}")
+        failures += 1
+    else:
+        print("  ok    a condition answer does not make its section inapplicable")
 
     print()
     print("SELF-TEST FAILED" if failures else "SELF-TEST PASSED")

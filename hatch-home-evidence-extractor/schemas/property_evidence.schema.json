@@ -20,7 +20,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "1.1"
+      "const": "1.2"
     },
     "property": {
       "type": "object",
@@ -429,6 +429,8 @@
         "reported_by",
         "claim_response",
         "claim_certainty",
+        "statement_polarity",
+        "subject_existence",
         "source_classifications",
         "item_number",
         "inspection_status",
@@ -504,6 +506,14 @@
         },
         "claim_certainty": {
           "enum": ["confirmed", "probable", "possible", "uncertain", "unknown", "none"]
+        },
+        "statement_polarity": {
+          "description": "What the source does with the subject of this record, transcribed rather than inferred. affirms: the source states the subject is present or occurred. negates: the source states it is absent or did not occur, in any wording -- 'no', 'none', 'absence of', 'ruled out', 'neither ... nor'. conditional: the source describes it hypothetically or as a future possibility -- 'if', 'may', 'risk of', 'to prevent'. describes: the record states a characteristic, identification, or requirement without asserting presence or absence. Downstream layers must read this field instead of searching the fact text for negating words, because a prefix list of negations cannot cover every phrasing a report may use.",
+          "enum": ["affirms", "negates", "conditional", "describes", "none"]
+        },
+        "subject_existence": {
+          "description": "Whether a source addressed the existence of the feature this record is about. reported_present / reported_absent record what a source states; not_addressed means no source spoke to existence. Naming is deliberate: 'reported_absent' is a transcription of a statement, never a professional confirmation that the feature is absent. A seller answering 'no' to an awareness question is reported_absent only when the question asks whether the feature exists, not when it asks whether the feature has a problem.",
+          "enum": ["reported_present", "reported_absent", "not_addressed"]
         },
         "source_classifications": {
           "type": "array",

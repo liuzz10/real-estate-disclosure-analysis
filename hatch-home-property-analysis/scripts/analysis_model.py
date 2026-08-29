@@ -489,6 +489,43 @@ def _is_negated_mention(haystack: str, start: int) -> bool:
             window = window[cut + len(boundary):]
     return any(qualifier in window for qualifier in _NEGATING_QUALIFIERS)
 
+
+# Layer 1 statement_polarity values that mean the source did not assert the
+# subject as an observed present condition.
+NON_ASSERTING_POLARITIES = {"negates", "conditional"}
+
+
+def statement_polarity(record: dict[str, Any]) -> str:
+    """What the source does with the subject: affirms, negates, conditional, describes.
+
+    Layer 1 reads the sentence and records this. Layer 2 must not re-derive it
+    from the fact text: _NEGATING_QUALIFIERS is a prefix list and no such list
+    covers every phrasing a report may use. On one package it read "the report
+    states the absence of any water leakage", "leakage was ruled out", and
+    "neither leakage nor staining was observed" as observed leaks.
+    """
+    return _text(record.get("statement_polarity")).lower()
+
+
+def asserts_condition(record: dict[str, Any]) -> bool:
+    """Whether the source asserts the subject as a present, observed condition.
+
+    Falls back to the keyword-window scan only when Layer 1 supplies no polarity,
+    so a schema 1.1 file still analyses, with the older behaviour and its known
+    blind spots.
+    """
+    polarity = statement_polarity(record)
+    if polarity in NON_ASSERTING_POLARITIES:
+        return False
+    if polarity in {"affirms", "describes"}:
+        return True
+    return True  # No polarity recorded: leave the decision to the keyword scan.
+
+
+def has_polarity(record: dict[str, Any]) -> bool:
+    return statement_polarity(record) in {"affirms", "negates", "conditional", "describes"}
+
+
 # Source-attribution names seen in the package currently being analysed.
 # Registered once per run by ``build_analysis`` so that a record citing a
 # vendor other than its own ``reported_by`` -- a waiver naming the inspection
@@ -732,6 +769,15 @@ def concern_tier(record: dict[str, Any]) -> str:
     # The source's own classification still governs when it set one.
     if not has_material_class(record) and not has_notable_class(record) and _is_naming_context(haystack):
         return "none"
+
+    # Layer 1 read the sentence and recorded what the source does with its
+    # subject. A negated or hypothetical statement is not an observed condition,
+    # however the report worded it, so the polarity decides before any keyword
+    # scan runs. Only the source's own classification outranks it: a report that
+    # formally categorised a finding as material has asserted it.
+    if has_polarity(record) and not asserts_condition(record):
+        return "material" if has_material_class(record) else "none"
+
     if has_material_class(record) or _matches(haystack, MATERIAL_KEYWORDS):
         return "material"
 
