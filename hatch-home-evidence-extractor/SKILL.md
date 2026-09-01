@@ -82,6 +82,7 @@ Examples:
    - Classify `category` and `subcategory` by what the evidence is about, not who said it. Do not use `seller_disclosures` as a category.
    - Keep `subcategory` as a subject/topic dimension only. Do not use it for document type, report classification, workflow status, or action status such as `section_i`, `further_inspection`, `repair_authorization`, or `clearance`.
    - Use `related_topics`, `location`, `component`, `claim_response`, `claim_certainty`, `source_classifications`, `item_number`, `inspection_status`, `repair_events`, and `quoted_amounts` as independent metadata dimensions.
+   - Record `county` and `postal_code` as their own fields, transcribed from the address the documents state — the county without the word "County", the ZIP without its +4 extension. Never infer a county from a city name. A later comparison layer forms cohorts by county and ZIP: construction practice and disclosure custom both vary by county, so a cohort that cannot be geographic is much weaker.
    - Use `claim_certainty` for certainty expressed by the source and `extraction_confidence` for confidence in the extraction. Do not merge these concepts.
    - Set `statement_polarity` from what the source does with the subject of the record. This is a transcription of the sentence, not a judgement about the property:
      - `affirms` — the source states the subject is present, occurred, or was observed.

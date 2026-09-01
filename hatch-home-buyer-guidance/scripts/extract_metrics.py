@@ -320,11 +320,20 @@ def build_metrics(
     # never appears in a unit inspection. property_type is normalized because
     # Layer 1 records it as the source words it, and comparing on that free text
     # would give every property a cohort of one.
+    #
+    # property_key identifies a parcel across analyses. An APN is unique per
+    # parcel and, with the ZIP, is readable: both are public record, so a hashed
+    # key would add a secret to manage without concealing anything the county
+    # does not already publish.
+    postal_code = _text(prop.get("postal_code"))
+    apn = _text(prop.get("apn"))
     cohort = {
+        "property_key": f"{postal_code}-{apn}" if postal_code and apn else None,
         "property_type": normalize_property_type(property_type) or None,
         "property_type_stated": property_type or None,
         "year_built": prop.get("year_built"),
         "county": _text(prop.get("county")) or None,
+        "postal_code": postal_code or None,
     }
 
     return {

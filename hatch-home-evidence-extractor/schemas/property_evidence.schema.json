@@ -27,6 +27,8 @@
       "additionalProperties": false,
       "required": [
         "address",
+        "county",
+        "postal_code",
         "apn",
         "property_type",
         "year_built",
@@ -42,6 +44,14 @@
       ],
       "properties": {
         "address": { "$ref": "#/$defs/property_value" },
+        "county": {
+          "description": "County as the documents state it, without the word 'County'. Present in the address string but recorded separately because a later comparison layer forms cohorts by county: construction practice and disclosure custom both vary by county, so a cohort that cannot be geographic is much weaker. Transcribed, never inferred from the city.",
+          "$ref": "#/$defs/property_value"
+        },
+        "postal_code": {
+          "description": "Five-digit ZIP as the documents state it, without the +4 extension. Recorded separately for the same reason as county.",
+          "$ref": "#/$defs/property_value"
+        },
         "apn": { "$ref": "#/$defs/property_value" },
         "property_type": { "$ref": "#/$defs/property_value" },
         "year_built": { "$ref": "#/$defs/property_value" },
