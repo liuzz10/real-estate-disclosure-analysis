@@ -185,6 +185,7 @@ def render_section_card(row: dict[str, Any], axis_index: dict[str, Any]) -> str:
         "</div>"
         "</div>"
         f"<p class=\"counts\">{escape(counts_text)}</p>"
+        f"{render_coverage(row.get('coverage'))}"
         f"{layer2}"
         "<details class=\"trail\">"
         "<summary><span class=\"trail-label\">Deductions</span>"
@@ -197,6 +198,105 @@ def render_section_card(row: dict[str, Any], axis_index: dict[str, Any]) -> str:
         "</div>"
         "</details>"
         "</article>"
+    )
+
+
+def render_key_factors(metrics: dict[str, Any]) -> str:
+    """Continuous quantities reported outside the two scored axes.
+
+    Years are shown as years. The artifact states them and this renderer only
+    formats them; no figure here is converted to a score.
+    """
+    factors = metrics.get("key_factors") or {}
+    roof = factors.get("roof_remaining_life") or {}
+    weighted = roof.get("weighted_average_years")
+    shortest = roof.get("shortest_component_years")
+
+    if weighted is None:
+        return (
+            "<div class=\"factor-card factor-unavailable\">"
+            "<span class=\"factor-name\">Roof Remaining Life</span>"
+            "<span class=\"factor-value\">&mdash;</span>"
+            f"<p class=\"factor-basis\">{escape(text(roof.get('basis')))}</p>"
+            "</div>"
+        )
+
+    rows = "".join(
+        "<tr>"
+        f"<td>{escape(text(item.get('name')))}</td>"
+        f"<td class=\"factor-years\">{int(item['remaining_years'])}</td>"
+        f"<td class=\"factor-years\">{int(item['useful_life_years'])}</td>"
+        "</tr>"
+        for item in roof.get("components", [])
+    )
+
+    partial_note = ""
+    if roof.get("partial"):
+        partial_note = (
+            "<p class=\"factor-note\">Some components carry no cost figure, so the average "
+            "covers only those that do.</p>"
+        )
+
+    return (
+        "<div class=\"factor-grid\">"
+        "<div class=\"factor-card\">"
+        "<span class=\"factor-name\">Roof Remaining Life</span>"
+        f"<span class=\"factor-value\">{weighted}<small>years</small></span>"
+        "<span class=\"factor-qualifier\">Weighted across roof components</span>"
+        "</div>"
+        "<div class=\"factor-card\">"
+        "<span class=\"factor-name\">Soonest Component Due</span>"
+        f"<span class=\"factor-value\">{int(shortest)}<small>years</small></span>"
+        "<span class=\"factor-qualifier\">The part of the roof due first</span>"
+        "</div>"
+        "</div>"
+        "<p class=\"factor-explain\">These two answer different questions. The weighted figure "
+        "says how much life the assembly has left overall; the soonest figure says how soon the "
+        "first part of it comes due. Two properties can share an average of thirteen years while "
+        "one has a component due in three.</p>"
+        "<table class=\"factor-table\">"
+        "<thead><tr><th>Component</th><th>Years left</th><th>Useful life</th></tr></thead>"
+        f"<tbody>{rows}</tbody>"
+        "</table>"
+        f"<p class=\"factor-basis\">{escape(text(roof.get('basis')))} "
+        f"{escape(text(roof.get('weighting_note')))}</p>"
+        f"{partial_note}"
+        f"<p class=\"factor-note\">{escape(text(factors.get('availability_note')))}</p>"
+    )
+
+
+def render_coverage(coverage: dict[str, Any] | None) -> str:
+    """Expected components against those a professional examined."""
+    if not coverage:
+        return ""
+    covered = int(coverage["covered_count"])
+    expected = int(coverage["expected_count"])
+    ratio = float(coverage["ratio"])
+    band = "full" if ratio >= 1 else "most" if ratio >= 0.8 else "half" if ratio >= 0.5 else "few" if ratio > 0 else "none"
+
+    missing = coverage.get("not_covered") or []
+    missing_html = ""
+    if missing:
+        items = ", ".join(escape(item.replace("_", " ")) for item in missing)
+        missing_html = f"<p class=\"coverage-missing\"><b>Not examined:</b> {items}</p>"
+
+    source = text(coverage.get("expected_source_label"))
+    source_html = (
+        f"<p class=\"coverage-source\"><b>Expected from:</b> {escape(source)}</p>"
+        if source
+        else ""
+    )
+
+    return (
+        f"<div class=\"coverage coverage-{escape(band)}\">"
+        "<div class=\"coverage-head\">"
+        "<span class=\"coverage-label\">Components examined</span>"
+        f"<span class=\"coverage-count\">{covered} of {expected}</span>"
+        "</div>"
+        f"<div class=\"coverage-bar\"><span style=\"width:{round(ratio * 100)}%\"></span></div>"
+        f"{missing_html}"
+        f"{source_html}"
+        "</div>"
     )
 
 
@@ -486,6 +586,111 @@ h4 {{ margin: 14px 0 6px; font-size: 13px; color: var(--accent); }}
 .applicability-reason {{ margin: 0; color: var(--muted); font-size: 12px; }}
 
 .counts {{ margin: 11px 0 0; color: var(--muted); font-size: 12px; }}
+
+/* Key factors: a continuous quantity, shown in the source's own units. */
+.factor-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}}
+.factor-card {{
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}}
+.factor-name {{
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}}
+.factor-value {{ font-size: 36px; font-weight: 750; line-height: 1.05; }}
+.factor-value small {{
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}}
+.factor-qualifier {{ color: #46525a; font-size: 12px; }}
+.factor-unavailable .factor-value {{ color: #a8afaa; }}
+.factor-explain {{
+  margin: 12px 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: #1f4a44;
+  font-size: 13px;
+}}
+.factor-table {{
+  width: 100%;
+  margin: 12px 0 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}}
+.factor-table th {{
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  text-align: left;
+  text-transform: uppercase;
+}}
+.factor-table td {{ padding: 6px 8px; border-bottom: 1px solid #eeefeb; }}
+.factor-table tr:last-child td {{ border-bottom: 0; }}
+.factor-years {{ width: 96px; font-weight: 700; }}
+.factor-basis, .factor-note {{ margin: 10px 0 0; color: var(--muted); font-size: 12px; }}
+
+/* Coverage: expected components against those a professional examined. */
+.coverage {{
+  margin: 11px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid #eeefeb;
+}}
+.coverage-head {{
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}}
+.coverage-label {{
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}}
+.coverage-count {{ font-size: 13px; font-weight: 700; }}
+.coverage-bar {{
+  height: 5px;
+  margin: 6px 0 0;
+  border-radius: 999px;
+  background: #e8e6e0;
+  overflow: hidden;
+}}
+.coverage-bar span {{ display: block; height: 100%; border-radius: 999px; }}
+.coverage-full .coverage-count {{ color: #2c5638; }}
+.coverage-most .coverage-count {{ color: #46603a; }}
+.coverage-half .coverage-count {{ color: #6b5734; }}
+.coverage-few .coverage-count, .coverage-none .coverage-count {{ color: #7d3f33; }}
+.coverage-full .coverage-bar span {{ background: #7aab88; }}
+.coverage-most .coverage-bar span {{ background: #9db97f; }}
+.coverage-half .coverage-bar span {{ background: #d4b573; }}
+.coverage-few .coverage-bar span,
+.coverage-none .coverage-bar span {{ background: #c98b7d; }}
+.coverage-missing, .coverage-source {{
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}}
+.coverage-missing b, .coverage-source b {{ color: #46525a; }}
 .layer2 {{ margin: 6px 0 0; font-size: 12px; color: #46525a; }}
 .layer2-label {{
   color: var(--muted);
@@ -612,6 +817,10 @@ h4 {{ margin: 14px 0 6px; font-size: 13px; color: var(--accent); }}
 </header>
 <main>
 <section id="summary"><h2>Property Summary</h2>{render_summary(metrics)}</section>
+<section id="key-factors"><h2>Key Factors</h2>
+<p class="section-intro">Quantities the documents state outright, reported in the units the source
+uses rather than converted to a score.</p>
+{render_key_factors(metrics)}</section>
 <section id="how-to-read"><h2>How To Read These Scores</h2>{render_guide()}</section>
 <section id="bands"><h2>Score Bands</h2>{render_bands_legend(axis_index)}</section>
 <section id="sections"><h2>By Section</h2>
