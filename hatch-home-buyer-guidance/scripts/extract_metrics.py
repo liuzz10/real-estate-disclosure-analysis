@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -57,6 +58,70 @@ from guidance_model import (  # noqa: E402
 
 def _text(value: Any) -> str:
     return "" if value is None else str(value).strip()
+
+
+def property_value(value: Any) -> Any:
+    """The value a Layer 1 property field carries, whichever form it takes.
+
+    The schema allows a property field to be a bare scalar or a list of
+    `{value, sources, notes}` entries, and both appear in practice: one package
+    records `"apn": "205-58-037"` and another `"apn": [{"value": "501-108-36",
+    "sources": [...]}]`. Layer 3 reads these for cohort keys, which are compared
+    across properties, so it needs the value itself rather than a rendering of
+    it — `str()` on the wrapped form yields the whole JSON structure, which
+    silently became the cohort key on the first package that used it.
+
+    Where sources disagree, the first entry is taken: Layer 1 orders them and
+    resolving a disagreement is not this layer's role.
+    """
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict) and item.get("value") is not None:
+                return item["value"]
+            if item is not None:
+                return item
+        return None
+    if isinstance(value, dict):
+        return value.get("value")
+    if value == "none":
+        return None
+    return value
+
+
+def property_text(prop: dict[str, Any], key: str) -> str:
+    """A property field as a trimmed string, unwrapped."""
+    return _text(property_value(prop.get(key)))
+
+
+_COUNTY_IN_ADDRESS = re.compile(r",\s*([A-Z][A-Za-z .'-]+?)\s+County\b")
+# A ZIP is matched from the end of the address, because a street number can also
+# be five digits: "36122 Example Dr, Fremont, CA 94536" yields 36122 when scanned
+# from the left. Anchoring to the state abbreviation is not enough either, since
+# not every package writes one.
+_ZIP_IN_ADDRESS = re.compile(r"\b(\d{5})(?:-\d{4})?\b(?!.*\b\d{5}\b)")
+
+
+def county_from(prop: dict[str, Any]) -> str:
+    """County, preferring the dedicated field and falling back to the address.
+
+    `county` became a required field in schema 1.2. Packages extracted before
+    that carry it only inside the address string, so it is parsed out rather
+    than left empty — without it a cohort cannot be geographic.
+    """
+    stated = property_text(prop, "county")
+    if stated:
+        return stated
+    match = _COUNTY_IN_ADDRESS.search(property_text(prop, "address"))
+    return match.group(1).strip() if match else ""
+
+
+def postal_code_from(prop: dict[str, Any]) -> str:
+    """Five-digit ZIP, preferring the dedicated field and falling back to the address."""
+    stated = property_text(prop, "postal_code")
+    if stated:
+        return stated[:5]
+    match = _ZIP_IN_ADDRESS.search(property_text(prop, "address"))
+    return match.group(1) if match else ""
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -275,7 +340,7 @@ def build_metrics(
 ) -> dict[str, Any]:
     """The complete Layer 3 metrics artifact for one property."""
     prop = evidence.get("property", {}) or {}
-    property_type = _text(prop.get("property_type"))
+    property_type = property_text(prop, "property_type")
     sections = collect_section_metrics(evidence, analysis, property_type)
 
     scored_condition = [
@@ -325,14 +390,14 @@ def build_metrics(
     # parcel and, with the ZIP, is readable: both are public record, so a hashed
     # key would add a secret to manage without concealing anything the county
     # does not already publish.
-    postal_code = _text(prop.get("postal_code"))
-    apn = _text(prop.get("apn"))
+    postal_code = postal_code_from(prop)
+    apn = property_text(prop, "apn")
     cohort = {
         "property_key": f"{postal_code}-{apn}" if postal_code and apn else None,
         "property_type": normalize_property_type(property_type) or None,
         "property_type_stated": property_type or None,
-        "year_built": prop.get("year_built"),
-        "county": _text(prop.get("county")) or None,
+        "year_built": property_value(prop.get("year_built")),
+        "county": county_from(prop) or None,
         "postal_code": postal_code or None,
     }
 
@@ -340,8 +405,8 @@ def build_metrics(
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
         "property": {
-            "address": _text(prop.get("address")) or None,
-            "apn": _text(prop.get("apn")) or None,
+            "address": property_text(prop, "address") or None,
+            "apn": apn or None,
         },
         "cohort": cohort,
         "source": {
@@ -726,6 +791,51 @@ def run_self_test() -> int:
         failures += 1
     else:
         print("  ok    a condition answer does not make its section inapplicable")
+
+    # A Layer 1 property field may be a bare scalar or a list of
+    # {value, sources, notes} entries. Both forms occur, and reading the wrapped
+    # form with str() made the whole JSON structure the cohort key.
+    wrapped = {
+        "apn": [{"value": "501-108-36", "sources": [{"document_id": "DOC-018"}], "notes": "none"}],
+        "year_built": [{"value": 1955, "sources": [], "notes": "Effective year 1956."}],
+        "property_type": [{"value": "Single Family Residential", "sources": [], "notes": "none"}],
+        "address": [{"value": "36122 Example Dr, Fremont, CA 94536", "sources": [], "notes": "none"}],
+    }
+    bare = {
+        "apn": "205-58-037",
+        "year_built": 2016,
+        "property_type": "Condominium (townhouse-style)",
+        "address": "351 Example Ter, Sunnyvale, CA 94085-4530, Santa Clara County",
+    }
+    checks = [
+        ("wrapped apn", property_text(wrapped, "apn"), "501-108-36"),
+        ("bare apn", property_text(bare, "apn"), "205-58-037"),
+        ("wrapped year", property_value(wrapped.get("year_built")), 1955),
+        ("bare year", property_value(bare.get("year_built")), 2016),
+        ("wrapped type", normalize_property_type(property_text(wrapped, "property_type")), "single_family"),
+        ("bare type", normalize_property_type(property_text(bare, "property_type")), "condominium"),
+    ]
+    wrong = [(label, got, want) for label, got, want in checks if got != want]
+    if wrong:
+        print(f"  FAIL  property field unwrapping: {wrong}")
+        failures += 1
+    else:
+        print(f"  ok    all {len(checks)} property fields unwrap in both forms")
+
+    # ZIP and county fall back to the address for packages predating schema 1.2.
+    fallbacks = [
+        ("zip from wrapped address", postal_code_from(wrapped), "94536"),
+        ("zip from bare address", postal_code_from(bare), "94085"),
+        ("county from address", county_from(bare), "Santa Clara"),
+        ("county absent", county_from(wrapped), ""),
+        ("stated county wins", county_from({"county": "Alameda", "address": bare["address"]}), "Alameda"),
+    ]
+    wrong = [(label, got, want) for label, got, want in fallbacks if got != want]
+    if wrong:
+        print(f"  FAIL  cohort key fallback: {wrong}")
+        failures += 1
+    else:
+        print(f"  ok    all {len(fallbacks)} cohort keys resolve, stated field taking precedence")
 
     print()
     print("SELF-TEST FAILED" if failures else "SELF-TEST PASSED")
