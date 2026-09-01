@@ -114,6 +114,22 @@ The second matters because a seller answering "no" records the limit of the sell
 
 Weights are judgement calls and will need tuning as the corpus grows. Change them in `guidance_model.py` and re-extract; never hand-edit `property_metrics.json`.
 
+### Coverage measures examination, not verdict
+
+A record can state a conclusion about a section without examining any of its
+expected components, and such a record correctly contributes no coverage. On one
+package a roof inspection reported "the roof appears to be vulnerable to leakage
+and is beyond practical repair" — an unambiguous and serious finding, and
+`concern_tier` reads it as material — yet its coverage was 0 of 6, because the
+sentence addresses none of the covering, drainage, flashing, structure,
+ventilation, or insulation individually.
+
+That is the intended behaviour. Coverage answers "how much of this section did
+someone look at", which is a different question from "how bad is it". A verdict
+belongs to the condition axis; the components a reader would expect to see
+examined belong to coverage. Conflating them would let a single damning sentence
+count as a thorough inspection.
+
 ## Architecture
 
 Layer 3 separates semantics from presentation, exactly as Layer 2 does. Keep them separate.

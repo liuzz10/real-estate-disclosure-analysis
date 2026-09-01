@@ -42,6 +42,28 @@ The HTML must be generated from `property_evidence.json` with `scripts/render_re
 - Run `scripts/validate_evidence.py <output-dir>/property_evidence.json` before rendering.
 - Run `scripts/render_report.py <output-dir>/property_evidence.json <output-dir>/property_evidence_report.html` after validation succeeds.
 
+### Optional tools
+
+`scripts/` uses only the standard library so that anyone can run it. The helpers
+in `tools/` need third-party packages and are therefore kept separate. Each
+addresses a different way a PDF can resist reading, and they are not
+interchangeable:
+
+- **`tools/extract_form_checkboxes.py`** — for a **flattened form**, which has a
+  text layer but has lost its AcroForm fields. Text extraction yields a bare run
+  of `X` marks with no row or column, so a TDS or SPQ answer cannot be read at
+  all. The tool attributes each mark to a checkbox by geometric containment,
+  because on these forms a mark can sit almost equidistant between the Yes and No
+  captions and nearest-label matching is a coin flip. Requires `pdfplumber`.
+- **`tools/backfill_semantic_fields.py`** — adds the schema 1.2 fields
+  `statement_polarity` and `subject_existence` to an extraction produced under
+  1.1, from an annotations file, so an existing package need not be re-extracted.
+
+Neither tool applies to a **scanned document**, which has no text layer at all
+and must be read visually as described in the workflow below. A tool that parses
+a text layer returns nothing for a scanned page, which is easy to mistake for an
+empty document.
+
 ## Layer 1 Boundary
 
 Keep evidence types separate. Preserve who said what.
@@ -69,6 +91,7 @@ Examples:
    - Review every available disclosure, advisory, inspection, title, HOA, solar, permit, MLS, repair, and transaction document.
    - Assign stable IDs: `DOC-001`, `DOC-002`, etc.
    - Record document type, title, dates, authors, page count, OCR status, quality, completeness, and whether each document is property-specific, transaction-specific, standard advisory, duplicate, or unclear.
+   - **A scanned document must be read visually, page by page.** Some packages deliver a WDO report, a work authorization, or a signed statutory form as page images with no text layer. A text-extraction tool returns nothing for these, and treating that emptiness as an absent document is a serious error: one package's entire termite report, including its Section I / Section II findings and a $6,305 itemised cost breakdown, existed only as images. Set `ocr_status` to record which documents were read this way, and never record a scanned document as empty or missing.
 
 2. Extract property overview.
    - Capture available address, APN, property type, year built, living area, lot size, bedrooms, bathrooms, stories, garage, HOA status, zoning, and title vesting.
@@ -141,6 +164,7 @@ Before completing a run, verify:
 
 - every document was inventoried
 - all materially important findings were extracted
+- every scanned document was read visually rather than recorded as empty, and `ocr_status` reflects how each was read
 - seller reports remain seller reports
 - professional observations remain professional observations
 - subject categories describe the evidence topic rather than the source/speaker
