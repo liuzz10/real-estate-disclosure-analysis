@@ -203,6 +203,53 @@ def validate_hoa_sources(
             check_summary_items(restrictions.get(key, []), f"hoa.restrictions.{key}")
 
 
+def _stated_limit_phrase(record: dict[str, Any]) -> str:
+    """The disclaimer a record states, if any, else "".
+
+    Generic inspection-report vocabulary for withheld coverage. A phrase belongs
+    here only if any report would use it to disclaim an area; nothing here is
+    copied from a package. The `restrict`/`obstruct` entries carry "the
+    inspection" with them, so a restricted *drain* or an obstructed *vent* --
+    physical findings rather than coverage statements -- does not match.
+
+    Phrases about an undetermined cause are deliberately absent. "We were unable
+    to determine why" follows an observation the inspector did make: the floor was
+    walked and the slope was seen, and only the explanation is missing. That is a
+    limit on the diagnosis, not on the coverage, and matching it would relabel
+    examined subjects as unexamined.
+    """
+    phrases = (
+        "make no representation",
+        "makes no representation",
+        "no representation is made",
+        "not covered by this inspection",
+        "excluded from this report",
+        "excluded from this inspection",
+        "beyond the scope of this inspection",
+        "outside the scope of this inspection",
+        "no access was available",
+        "not accessible at the time",
+        "was not accessible",
+        "could not be inspected",
+        "prevented inspection",
+        "limited the inspection",
+        "limits the inspection",
+        "restrict the inspection",
+        "restricts the inspection",
+        "restricted the inspection",
+        "obstructed the inspection",
+        "obstructs the inspection",
+    )
+    haystack = " ".join(
+        str(record.get(field) or "")
+        for field in ("normalized_fact", "raw_source_text", "recommendation")
+    ).lower()
+    for phrase in phrases:
+        if phrase in haystack:
+            return phrase
+    return ""
+
+
 def validate_semantic_fields(data: dict[str, Any]) -> tuple[list[str], list[str]]:
     """Checks on the fields downstream layers score from.
 
@@ -266,6 +313,26 @@ def validate_semantic_fields(data: dict[str, Any]) -> tuple[list[str], list[str]
                 f"{evidence_id} is subject_existence=reported_absent but "
                 f"inspection_status={inspection}"
             )
+
+        # A record cannot report full examination while also disclaiming part of
+        # the subject. Reports rarely write "not inspected"; they disclaim the
+        # area instead, and that sentence often lands in `recommendation` while
+        # `inspection_status` stays `inspected`. Layer 3 reads coverage from
+        # inspection_status alone, so the limit then becomes invisible and the
+        # section scores as though nothing was withheld.
+        #
+        # This compares two Layer 1 fields against each other. It does not
+        # reclassify anything from prose: the disclaimer is quoted from the
+        # source, and the check only reports that the two fields disagree.
+        if inspection == "inspected":
+            disclaimer = _stated_limit_phrase(record)
+            if disclaimer:
+                contradictions.append(
+                    f"{evidence_id} is inspection_status=inspected but states a "
+                    f"limit ({disclaimer!r}); a disclaimed area is "
+                    f"partially_inspected or inaccessible, and Layer 3 reads "
+                    f"coverage from inspection_status alone"
+                )
 
     def _report(bucket: list[str], label: str) -> None:
         if not bucket:
@@ -424,16 +491,136 @@ def validate_references(data: dict[str, Any]) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
+def run_self_test() -> int:
+    """Verify the coverage-contradiction check on synthetic records.
+
+    The disclaimer check is the one rule here that reads prose, so it is the one
+    that can drift into guessing. These cases pin both directions: a withheld
+    area must be caught, and an examination that merely lacks an explanation must
+    be left alone.
+    """
+    print("Running validate_evidence self-test")
+    failures = 0
+
+    def _semantic(records: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+        return validate_semantic_fields(
+            {"schema_version": "1.2", "evidence_records": records}
+        )
+
+    def _base(**overrides: Any) -> dict[str, Any]:
+        record = {
+            "evidence_id": "EV-001",
+            "statement_type": "inspector_observation",
+            "statement_polarity": "affirmative",
+            "subject_existence": "reported_present",
+            "inspection_status": "inspected",
+            "normalized_fact": "",
+            "raw_source_text": "",
+            "recommendation": "none",
+        }
+        record.update(overrides)
+        return record
+
+    # A disclaimed area reported as fully inspected is the contradiction this
+    # check exists for: Layer 3 reads coverage from inspection_status alone, so
+    # the limit would otherwise vanish.
+    errors, _ = _semantic([_base(
+        raw_source_text=(
+            "Solar panels on the roof restrict the inspection of the roofing "
+            "below these components. We make no representation of this area."
+        ),
+    )])
+    if not any("states a limit" in item for item in errors):
+        print("  FAIL  a disclaimed area reported as inspected was not caught")
+        failures += 1
+    else:
+        print("  ok    a disclaimed area reported as inspected is an error")
+
+    # The same disclaimer filed only in `recommendation` must still be caught:
+    # that is where it lands when the extractor treats it as a next step.
+    errors, _ = _semantic([_base(
+        normalized_fact="Inspector reported on the roof covering",
+        recommendation="We make no representation of this area.",
+    )])
+    if not any("states a limit" in item for item in errors):
+        print("  FAIL  a disclaimer filed under recommendation was not caught")
+        failures += 1
+    else:
+        print("  ok    a disclaimer filed under recommendation is still caught")
+
+    # Reverse test: an undetermined cause is not a coverage limit. The inspector
+    # walked the floor and saw the slope; only the explanation is missing.
+    errors, _ = _semantic([_base(
+        normalized_fact="Inspector observed sloping floors and could not determine why",
+        raw_source_text=(
+            "Some of the floors in the living room are sloping. We were unable "
+            "to determine why."
+        ),
+    )])
+    if any("states a limit" in item for item in errors):
+        print("  FAIL  an undetermined cause was misread as a coverage limit")
+        failures += 1
+    else:
+        print("  ok    an undetermined cause is not treated as a coverage limit")
+
+    # Reverse test: a record that already declares the limit is consistent and
+    # must not be flagged, or the check would penalise correct extraction.
+    errors, _ = _semantic([_base(
+        inspection_status="inaccessible",
+        raw_source_text="Panels restrict the inspection of the roofing below.",
+    )])
+    if any("states a limit" in item for item in errors):
+        print("  FAIL  a correctly labelled limit was flagged as a contradiction")
+        failures += 1
+    else:
+        print("  ok    a correctly labelled limit passes")
+
+    # Reverse test: a physical obstruction is a finding, not a coverage
+    # statement. "Obstructed" alone must not trip the check.
+    errors, _ = _semantic([_base(
+        normalized_fact="Inspector observed the downspout is obstructed by debris",
+        raw_source_text="The downspout is obstructed by debris and leaves.",
+    )])
+    if any("states a limit" in item for item in errors):
+        print("  FAIL  an obstructed component was misread as an obstructed inspection")
+        failures += 1
+    else:
+        print("  ok    an obstructed component is a finding, not a coverage limit")
+
+    print()
+    if failures:
+        print(f"SELF-TEST FAILED ({failures} failing)")
+        return 1
+    print("SELF-TEST PASSED")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("json_path", type=Path, help="Path to property_evidence.json")
+    parser.add_argument(
+        "json_path",
+        type=Path,
+        nargs="?",
+        help="Path to property_evidence.json",
+    )
     parser.add_argument(
         "--schema",
         type=Path,
         default=Path(__file__).resolve().parents[1] / "schemas" / "property_evidence.schema.json",
         help="Path to property_evidence.schema.json",
     )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run the built-in guard checks",
+    )
     args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
+
+    if args.json_path is None:
+        parser.error("json_path is required unless --self-test is given")
 
     try:
         data = load_json(args.json_path)

@@ -114,7 +114,23 @@ def _states_subject_absent(section_key: str, records: list[dict[str, Any]]) -> d
     turning a property with a monthly assessment and forty-five HOA records into a
     property with no HOA. It is therefore restricted to subcategories that name the
     subject and say the record is about its existence.
+
+    A section is never read as absent while another record in it reports the
+    subject present. A section is broader than any one feature inside it: an
+    inspector recording "cooling system: none" is answering for the cooling half
+    of HVAC, not for the furnace the same report describes and examines. Taking
+    the first `reported_absent` record as decisive discarded a section holding ten
+    professional records, scored it on neither axis, and contradicted the Layer 2
+    status the reader has in front of them.
     """
+    present = [
+        record
+        for record in records
+        if _text(record.get("subject_existence")).lower() == "reported_present"
+    ]
+    if present:
+        return None
+
     for record in records:
         existence = _text(record.get("subject_existence")).lower()
         if existence == "reported_absent":
@@ -1063,13 +1079,22 @@ def build_disclosure_axis(
 # Owned by the model so the renderer never derives a band itself. Bands are
 # descriptive of the metric, not of the property: "thin" says the package is
 # thin, not that the house is bad.
+#
+# The condition labels describe this axis' own deductions, not a verdict on the
+# dwelling. An unscathed condition score means nothing was deducted here, which
+# is not the same as a source confirming the section is sound: unresolved
+# findings are deducted on the disclosure axis by design, so a section Layer 2
+# calls unresolved can reach 100 with no adverse record and no clean bill of
+# health either. Wording the top band as "nothing adverse recorded" made this
+# axis assert an absence it never established -- the same error as reading a
+# seller's "No" as a professional confirmation.
 # --------------------------------------------------------------------------
 
 CONDITION_BANDS = [
-    (85, "clear", "Nothing adverse recorded"),
-    (65, "minor", "Minor items recorded"),
-    (40, "notable", "Notable items recorded"),
-    (0, "significant", "Significant items recorded"),
+    (85, "clear", "No deductions on this axis"),
+    (65, "minor", "Minor deductions"),
+    (40, "notable", "Notable deductions"),
+    (0, "significant", "Substantial deductions"),
 ]
 
 DISCLOSURE_BANDS = [
@@ -1079,9 +1104,62 @@ DISCLOSURE_BANDS = [
     (0, "sparse", "Sparsely documented"),
 ]
 
+# Condition band ceiling by Layer 2 status
+#
+# Layer 2 ranks `unresolved` above `notable` in severity: sources that conflict,
+# or a finding awaiting confirmation, are more reason for a reader to look than a
+# recorded-but-settled item. Those statuses route their deductions to the
+# disclosure axis, which leaves the condition axis free to reach its top band on
+# a section Layer 2 flagged. Capping the band -- never the score -- keeps the two
+# axes unsynthesised while stopping the label from contradicting Layer 2.
+#
+# Only the band moves. The score stays exactly what the deductions produce, so
+# the arithmetic remains auditable and reversible.
+CONDITION_BAND_CEILING: dict[str, str] = {
+    "unresolved": "minor",
+    "significant_concern": "minor",
+}
+
+# A capped band says why, so the report never shows a demoted band without its
+# reason. Keyed by Layer 2 status.
+CONDITION_BAND_CAP_REASON: dict[str, str] = {
+    "unresolved": (
+        "Layer 2 records this section as unresolved. Its deductions fall on the "
+        "disclosure axis, so this axis cannot report the section as undeducted."
+    ),
+    "significant_concern": (
+        "Layer 2 records a significant concern in this section, so this axis "
+        "does not report it as undeducted."
+    ),
+}
+
 
 def band_for(score: int, bands: list[tuple[int, str, str]]) -> tuple[str, str]:
     for floor, slug, label in bands:
         if score >= floor:
             return slug, label
     return bands[-1][1], bands[-1][2]
+
+
+def condition_band_for(
+    score: int, layer2_status: str | None
+) -> tuple[str, str, str | None]:
+    """Band a condition score, capped by Layer 2's status for the section.
+
+    Returns (slug, label, cap_reason). cap_reason is None when the score's own
+    band already sits at or below the ceiling, so a demotion is always
+    accompanied by its explanation and never inferred by the renderer.
+    """
+    slug, label = band_for(score, CONDITION_BANDS)
+    ceiling = CONDITION_BAND_CEILING.get(_text(layer2_status))
+    if ceiling is None:
+        return slug, label, None
+
+    order = [entry[1] for entry in CONDITION_BANDS]
+    if order.index(slug) >= order.index(ceiling):
+        return slug, label, None
+
+    capped_label = next(
+        entry[2] for entry in CONDITION_BANDS if entry[1] == ceiling
+    )
+    return ceiling, capped_label, CONDITION_BAND_CAP_REASON.get(_text(layer2_status))

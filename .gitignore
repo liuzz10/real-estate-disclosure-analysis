@@ -1,8 +1,23 @@
-__pycache__/
-*.py[cod]
-.DS_Store
-*.bak
-property_analysis.json
-property_analysis_report.html
+# Private disclosure data
+data/incoming/
+data/extracted/
+data/temp/
+*.pdf
 disclosures/
 docs/
+property_analysis.json
+property_analysis_report.html
+
+# Credentials
+.env
+.env.*
+!.env.example
+
+# Python environment
+.venv/
+__pycache__/
+*.py[cod]
+
+# OS / backup
+.DS_Store
+*.bak

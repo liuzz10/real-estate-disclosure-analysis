@@ -120,6 +120,9 @@ Examples:
      - `not_addressed` — the record does not speak to existence.
      `reported_absent` transcribes a statement and never asserts the feature is truly absent. Downstream layers use it to skip scoring a section whose subject does not exist, so a property with no solar system is not marked down for an unexamined solar system.
    - Set `inspection_status` from what the report says about coverage of this subject, not from whether the record sounds positive. `inspected` means the subject was examined and the record reports the result; `partially_inspected`, `not_inspected`, `not_tested`, and `inaccessible` each record a stated limit on that examination. Downstream layers measure inspection coverage from this field alone, so a record whose status is left `none` is counted as neither examined nor limited.
+     - A stated limit on part of a subject makes the status `partially_inspected` or `inaccessible`, not `inspected`. A record can be about a component the report did examine while also stating that some of it was obstructed: "solar panels restrict the inspection of the roofing below these components" reports on a roof that was walked and a region of that roof that was not. The status describes the coverage the record itself states, so the limit wins over the surrounding examination. Ask what the report established about the obstructed part, not whether the larger component was visited.
+     - Disclaimer wording is a stated limit, and is how reports usually word one. Treat phrases like "we make no representation of this area", "not covered by this inspection", "excluded from this report", "unable to determine", "no access was available", and "beyond the scope of this inspection" as recording a limit even where the sentence never says "not inspected". A report rarely announces what it skipped; it disclaims it.
+     - Recording the disclaimer in `recommendation` does not record the limit. `recommendation`, `further_inspection_recommended`, and `specialist_recommended` capture what the source asked for next. Only `inspection_status` carries coverage, and it is the only field Layer 3 reads for it, so a limit filed solely as a recommendation is a limit no later layer can see.
    - Deduplicate repeated facts by attaching multiple sources to the same evidence record only when doing so does not hide a meaningful source, date, location, component, certainty, classification, or attribution difference.
    - Preserve materially different statements as separate records and connect them with `evidence_relationships` when useful.
    - Keep `raw_source_text` short, only long enough to preserve nuance and traceability.
@@ -174,6 +177,7 @@ Before completing a run, verify:
 - `statement_polarity` reflects how the source words the statement, including absences phrased without a leading "no"
 - `subject_existence` is `reported_absent` only where a source was asked whether the feature exists, never where it was asked about a problem with the feature
 - `inspection_status` records what the report says about coverage, and is not left `none` on a record that reports an examination or its limits
+- `inspection_status` is not `inspected` on a record that also states a limit, including one worded as a disclaimer, and such a limit is not filed only in `recommendation`
 - location and component arrays are present, even when empty
 - source-native classifications and item numbers are preserved where stated
 - related atomic facts are connected with `evidence_relationships` rather than merged

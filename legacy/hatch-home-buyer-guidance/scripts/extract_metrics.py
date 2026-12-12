@@ -37,6 +37,7 @@ from guidance_model import (  # noqa: E402
     COMPONENT_TERMS,
     EXPECTED_COVERAGE,
     band_for,
+    condition_band_for,
     build_condition_axis,
     build_disclosure_axis,
     build_key_factors,
@@ -298,14 +299,34 @@ def collect_section_metrics(
         if state != APPLIES:
             row["condition"] = None
             row["disclosure"] = None
+            # Coverage is computed above from the section key alone, which knows
+            # nothing about applicability. Left in place it reads as a finding:
+            # a property with no solar system would report that none of the five
+            # solar components were examined, when there is no inverter and no
+            # roof attachment to examine. A structural absence is not a coverage
+            # gap, the same reason a property with no HOA is not penalised for
+            # having no HOA documents.
+            if row.get("coverage"):
+                row["coverage"] = None
+                row["coverage_omitted_reason"] = (
+                    "This section does not apply, so there are no expected "
+                    "components to examine and no coverage to report."
+                )
             rows.append(row)
             continue
 
         if scores_condition(section_key):
             condition = build_condition_axis(condition_counts)
-            slug, label = band_for(condition["score"], CONDITION_BANDS)
+            # Layer 2's status caps the band. The score is untouched: an
+            # unresolved section still reports whatever its deductions produce.
+            slug, label, cap_reason = condition_band_for(
+                condition["score"], row["layer2_status"]
+            )
             condition["band"] = slug
             condition["band_label"] = label
+            if cap_reason:
+                condition["band_capped_by_layer2_status"] = row["layer2_status"]
+                condition["band_cap_reason"] = cap_reason
             row["condition"] = condition
         else:
             row["condition"] = None
@@ -367,6 +388,18 @@ def build_metrics(
         ),
         "sections_undetermined": sum(
             1 for row in sections if row["applicability"] == UNDETERMINED
+        ),
+        # Sections whose condition band Layer 2's status held below the score's
+        # own band. The property-level band is left as the plain mean because the
+        # condition labels now describe deductions rather than assert soundness,
+        # and a mean of deductions is literally what the number is. This count is
+        # what stops that top-line figure from hiding the flagged sections: a
+        # reader seeing a high condition score with capped sections knows the
+        # deductions landed on the disclosure axis instead.
+        "sections_condition_band_capped": sum(
+            1
+            for row in sections
+            if (row.get("condition") or {}).get("band_cap_reason")
         ),
     }
     for axis, bands in (("condition", CONDITION_BANDS), ("disclosure", DISCLOSURE_BANDS)):
@@ -527,6 +560,50 @@ def run_self_test() -> int:
         failures += 1
     else:
         print(f"  ok    score {audited['score']} fully attributable to its deductions")
+
+    # An unresolved section routes its deductions to the disclosure axis, which
+    # leaves the condition score untouched. The band must not then report the
+    # section as undeducted, or the report contradicts Layer 2.
+    slug_u, label_u, reason_u = condition_band_for(100, "unresolved")
+    if slug_u == "clear" or reason_u is None:
+        print("  FAIL  an unresolved section reached the top condition band")
+        failures += 1
+    else:
+        print(f"  ok    unresolved at score 100 is held at '{slug_u}' with a reason")
+
+    # The cap moves the band only. Capping the score would fold disclosure
+    # evidence into the condition axis, which is the synthesis this design bans.
+    plain = build_condition_axis({})
+    if plain["score"] != 100 or plain["deductions"]:
+        print("  FAIL  an undeducted condition axis did not score 100")
+        failures += 1
+    else:
+        print("  ok    the band cap leaves the score and deductions untouched")
+
+    # Reverse test: a status with no ceiling must pass through unchanged, and a
+    # score already below the ceiling must not be promoted up to it.
+    slug_n, _, reason_n = condition_band_for(100, "neutral_context")
+    slug_low, _, reason_low = condition_band_for(10, "unresolved")
+    if slug_n != "clear" or reason_n is not None:
+        print("  FAIL  a neutral section was capped without cause")
+        failures += 1
+    elif slug_low != "significant" or reason_low is not None:
+        print("  FAIL  the ceiling promoted a low score instead of capping a high one")
+        failures += 1
+    else:
+        print("  ok    uncapped statuses pass through; the ceiling never promotes")
+
+    # The condition labels must not assert an absence this axis never
+    # established. "Nothing adverse recorded" was exactly that claim.
+    asserting = [
+        label for _, _, label in CONDITION_BANDS
+        if "nothing" in label.lower() or "adverse" in label.lower()
+    ]
+    if asserting:
+        print(f"  FAIL  a condition band asserts an absence: {asserting}")
+        failures += 1
+    else:
+        print("  ok    condition bands describe deductions, not soundness")
 
     # A records-only section carries no condition axis.
     if scores_condition("title_liens_taxes"):
@@ -762,6 +839,82 @@ def run_self_test() -> int:
     else:
         print("  ok    a form-stated absent feature is not applicable, with the caveat recorded")
 
+    # An inapplicable section must not report a coverage gap. The coverage block
+    # is built from the section key before applicability is known, so the branch
+    # that drops the scores has to drop coverage too: "0 of 5 solar components
+    # examined" on a property with no solar system states a gap that cannot
+    # exist. Exercised end to end, because the ordering of those two steps is
+    # exactly what regressed.
+    absent_sections = collect_section_metrics(
+        {
+            "evidence_records": [{
+                "evidence_id": "EV-191",
+                "category": "solar",
+                "subcategory": "solar_system_existence",
+                "claim_response": "no",
+                "statement_type": "seller_report",
+                "normalized_fact": (
+                    "The seller answered No to awareness of the existence of a "
+                    "solar power system."
+                ),
+            }],
+        },
+        {
+            "section_index": {"order": ["solar"], "labels": {"solar": "Solar"}},
+            "categories": [{"key": "solar", "status": "neutral_context"}],
+            "evidence_display": {"EV-191": {"section": "solar", "tone": "neutral"}},
+        },
+        property_type="single_family",
+    )
+    absent = absent_sections[0]
+    if absent["applicability"] != NOT_APPLICABLE:
+        print(f"  FAIL  the absent-solar fixture came back as {absent['applicability']}")
+        failures += 1
+    elif absent.get("coverage") is not None:
+        print(
+            "  FAIL  an inapplicable section still reports coverage "
+            f"{absent['coverage'].get('covered_count')}/{absent['coverage'].get('expected_count')}"
+        )
+        failures += 1
+    elif not absent.get("coverage_omitted_reason"):
+        print("  FAIL  coverage was dropped without recording why")
+        failures += 1
+    else:
+        print("  ok    an inapplicable section reports no coverage gap, and says why")
+
+    # Reverse test: the same section on a property that does have the feature
+    # must keep its coverage, or the fix above would silence real gaps.
+    present_sections = collect_section_metrics(
+        {
+            "evidence_records": [{
+                "evidence_id": "EV-011",
+                "category": "solar",
+                "subcategory": "ownership_status",
+                "claim_response": "yes",
+                "statement_type": "seller_report",
+                "normalized_fact": "Seller reported the existence of a solar power system",
+            }],
+        },
+        {
+            "section_index": {"order": ["solar"], "labels": {"solar": "Solar"}},
+            "categories": [{"key": "solar", "status": "neutral_context"}],
+            "evidence_display": {"EV-011": {"section": "solar", "tone": "neutral"}},
+        },
+        property_type="single_family",
+    )
+    present = present_sections[0]
+    if present["applicability"] != APPLIES:
+        print(f"  FAIL  a stated-present feature came back as {present['applicability']}")
+        failures += 1
+    elif not present.get("coverage"):
+        print("  FAIL  an applicable section lost its coverage block")
+        failures += 1
+    else:
+        print(
+            "  ok    an applicable section keeps coverage "
+            f"({present['coverage']['covered_count']}/{present['coverage']['expected_count']})"
+        )
+
     # But a record whose subcategory merely contains "exists" must not be read as
     # the subject being absent. This one turned a property with a monthly
     # assessment and forty-five HOA records into a property with no HOA.
@@ -791,6 +944,48 @@ def run_self_test() -> int:
         failures += 1
     else:
         print("  ok    a condition answer does not make its section inapplicable")
+
+    # A sub-feature reported absent does not make its whole section inapplicable
+    # when another record in the same section reports the subject present. An
+    # inspector recording "cooling system: none" answers for the cooling half of
+    # HVAC, not for the furnace the same report describes and examines. Reading
+    # the first reported_absent record as decisive discarded a section holding ten
+    # professional records and contradicted the Layer 2 status for that category.
+    hvac_mixed = [
+        {
+            "evidence_id": "EV-088",
+            "subject_existence": "reported_absent",
+            "subcategory": "cooling_equipment",
+            "normalized_fact": "No permanently installed cooling system is present.",
+        },
+        {
+            "evidence_id": "EV-086",
+            "subject_existence": "reported_present",
+            "subcategory": "heating_equipment",
+            "normalized_fact": "Gas forced-air furnace, operational at the time of inspection.",
+        },
+    ]
+    state, _ = section_applicability("hvac", None, len(hvac_mixed), hvac_mixed)
+    if state != APPLIES:
+        print(f"  FAIL  absent cooling read as absent HVAC despite a present furnace: {state}")
+        failures += 1
+    else:
+        print("  ok    an absent sub-feature does not void a section that reports one present")
+
+    # The same section with nothing reported present stays inapplicable, so the
+    # guard above narrows the rule rather than disabling it.
+    solar_absent = [{
+        "evidence_id": "EV-144",
+        "subject_existence": "reported_absent",
+        "subcategory": "solar_system_existence",
+        "normalized_fact": "Seller answered No to the existence of a solar power system.",
+    }]
+    state, _ = section_applicability("solar", None, len(solar_absent), solar_absent)
+    if state != NOT_APPLICABLE:
+        print(f"  FAIL  a solely reported-absent section should stay not_applicable: {state}")
+        failures += 1
+    else:
+        print("  ok    a section reported absent with no present record stays not applicable")
 
     # A Layer 1 property field may be a bare scalar or a list of
     # {value, sources, notes} entries. Both forms occur, and reading the wrapped

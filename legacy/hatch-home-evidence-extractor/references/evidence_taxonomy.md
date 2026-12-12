@@ -340,6 +340,8 @@ Use `inspection_status` only when relevant:
 
 Do not interpret `not_tested` as defective.
 
+A stated limit outranks the examination around it. Where a record reports on a component that was examined and also states that part of it was obstructed, withheld, or disclaimed, the status is `partially_inspected` or `inaccessible`. Disclaimer wording carries a limit: "we make no representation of this area", "not covered by this inspection", "excluded from this report", "unable to determine", "no access was available", and "beyond the scope of this inspection" each record one, though none of them contain the words "not inspected". Filing that sentence in `recommendation` does not record the limit, because coverage is read from `inspection_status` alone.
+
 For recommendation records, use:
 
 - `recommendation` for the source-stated recommendation text

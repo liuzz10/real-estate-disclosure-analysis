@@ -89,10 +89,18 @@ def render_score_block(axis_key: str, axis: dict[str, Any] | None, reason: str =
             f"<span class=\"axis-band\">{note}</span>"
             "</div>"
         )
+    cap_reason = text(axis.get("band_cap_reason"))
+    cap_note = (
+        f"<span class=\"axis-cap\" title=\"{escape(cap_reason)}\">"
+        f"held at this band</span>"
+        if cap_reason
+        else ""
+    )
     return (
         f"<div class=\"axis axis-{escape(axis_key)} band-{escape(slug(axis['band']))}\">"
         f"<span class=\"axis-score\">{int(axis['score'])}</span>"
         f"<span class=\"axis-band\">{escape(text(axis['band_label']))}</span>"
+        f"{cap_note}"
         "</div>"
     )
 
@@ -555,6 +563,13 @@ h4 {{ margin: 14px 0 6px; font-size: 13px; color: var(--accent); }}
 }}
 .axis-score {{ font-size: 25px; font-weight: 750; line-height: 1.1; }}
 .axis-band {{ font-size: 11px; line-height: 1.3; }}
+.axis-cap {{
+  font-size: 10px;
+  font-style: italic;
+  opacity: 0.75;
+  border-bottom: 1px dotted currentColor;
+  cursor: help;
+}}
 .axis-unscored {{ background: #f4f3ef; color: var(--muted); }}
 .axis-unscored .axis-score {{ color: #a8afaa; }}
 
