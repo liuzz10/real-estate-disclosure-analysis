@@ -1,0 +1,363 @@
+version: 0.2-draft
+policy: Feature-driven extraction (D20). Map only explicitly supported evidence; unmapped
+  material facts remain atomic evidence_records. Unknown or unmentioned values produce
+  no attribute (never equate missing evidence with negative findings). Each key requires
+  independent review before cross-property aggregation.
+
+attributes:
+  # --- Property Identity & Cohort Baseline ---
+  year_built:
+    value_type: integer
+    unit: year
+    category: property_identity
+    priority: P0
+    definition: Explicit stated construction year.
+  living_area:
+    value_type: number
+    unit: sqft
+    category: property_identity
+    priority: P0
+    definition: Explicit interior living area in square feet; exclude lot area and garage.
+  postal_code:
+    value_type: text
+    unit: null
+    category: property_identity
+    priority: P0
+    definition: Explicit 5-digit ZIP code; strip +4 extension only.
+  county:
+    value_type: text
+    unit: null
+    category: property_identity
+    priority: P0
+    definition: Explicit county name; strip County suffix; never infer from city.
+  property_address:
+    value_type: text
+    unit: null
+    category: property_identity
+    priority: P1
+    definition: Explicit street address from document; never from folder name.
+  apn:
+    value_type: text
+    unit: null
+    category: property_identity
+    priority: P1
+    definition: Explicit Assessor Parcel Number; preserve leading zeroes.
+
+  # --- Building Structure & Major Systems ---
+  roof_age:
+    value_type: number
+    unit: years
+    category: roof_attic
+    priority: P0
+    definition: Explicit roof age at report/observation date; do not infer from installation year.
+  roof_material:
+    value_type: enum
+    unit: null
+    category: roof_attic
+    priority: P0
+    definition: Explicit primary roof covering material; omit if unknown.
+    allowed_values:
+    - composition_shingle
+    - tile
+    - metal
+    - wood_shake
+    - slate
+    - built_up
+    - membrane
+    - concrete_tile
+    - clay_tile
+  roof_installation_year:
+    value_type: integer
+    unit: year
+    category: roof_attic
+    priority: P0
+    definition: Explicit installation or full replacement year; exclude partial repairs.
+  roof_replacement_recommended:
+    value_type: boolean
+    unit: null
+    category: roof_attic
+    priority: P1
+    definition: Explicit inspector/specialist recommendation for full or major roof replacement.
+  hvac_installation_year:
+    value_type: integer
+    unit: year
+    category: hvac
+    priority: P0
+    definition: Explicit installation year of named HVAC equipment; do not merge distinct units.
+  hvac_age:
+    value_type: number
+    unit: years
+    category: hvac
+    priority: P0
+    definition: Explicit HVAC equipment age at report/observation date; do not infer from installation year.
+  central_ac_present:
+    value_type: boolean
+    unit: null
+    category: hvac
+    priority: P0
+    definition: Explicit statement of whether central air conditioning is present.
+  water_heater_installation_year:
+    value_type: integer
+    unit: year
+    category: water_heater
+    priority: P0
+    definition: Explicit installation or manufacture year of the water heater.
+  water_heater_age:
+    value_type: number
+    unit: years
+    category: water_heater
+    priority: P0
+    definition: Explicit water heater age at report/observation date; do not infer from installation year.
+  electrical_panel_amperage:
+    value_type: number
+    unit: amp
+    category: electrical
+    priority: P0
+    definition: Explicit main service panel rating in amps; exclude subpanels.
+  electrical_panel_hazard_brand:
+    value_type: enum
+    unit: null
+    category: electrical
+    priority: P1
+    definition: Explicit identification of legacy hazardous electrical panel or branch wiring; emit none_observed only if explicitly stated.
+    allowed_values:
+    - federal_pacific
+    - zinsco
+    - sylvania
+    - knob_and_tube
+    - aluminum_branch_wiring
+    - none_observed
+  plumbing_supply_material:
+    value_type: enum
+    unit: null
+    category: plumbing
+    priority: P1
+    definition: Explicit potable water supply piping material.
+    allowed_values:
+    - copper
+    - pex
+    - galvanized_steel
+    - cpvc
+    - polybutylene
+    - mixed
+  water_supply_type:
+    value_type: enum
+    unit: null
+    category: utilities
+    priority: P0
+    definition: Explicit domestic water supply source (public municipal vs private/shared well).
+    allowed_values:
+    - public_municipal
+    - private_well
+    - shared_well
+    - mutual_water_company
+    - other
+  sewage_system_type:
+    value_type: enum
+    unit: null
+    category: sewer_septic
+    priority: P0
+    definition: Explicit wastewater/sewage system type (public sewer vs septic).
+    allowed_values:
+    - public_sewer
+    - septic
+    - cesspool
+    - other
+  sewer_lateral_condition:
+    value_type: enum
+    unit: null
+    category: sewer_septic
+    priority: P1
+    definition: Explicit finding from a sewer lateral scope inspection or municipal compliance record.
+    allowed_values:
+    - no_defects_noted
+    - root_intrusion
+    - offset_or_cracked
+    - orangeburg_or_cast_iron_deterioration
+    - repair_or_replacement_recommended
+    - compliant_certificate
+  foundation_type:
+    value_type: enum
+    unit: null
+    category: foundation
+    priority: P1
+    definition: Explicit foundation construction type.
+    allowed_values:
+    - slab
+    - raised_perimeter
+    - pier_and_beam
+    - post_and_pier
+    - mixed
+  foundation_movement_observed:
+    value_type: boolean
+    unit: null
+    category: foundation
+    priority: P1
+    definition: Explicit inspector/engineer observation of material foundation settlement, cracking, or movement.
+
+  # --- Termite & Repair Costs ---
+  active_termite_infestation_reported:
+    value_type: boolean
+    unit: null
+    category: wdo_pest
+    priority: P0
+    definition: Explicit WDO report statement of whether active termite/wood-destroying infestation was observed.
+  fumigation_recommended:
+    value_type: boolean
+    unit: null
+    category: wdo_pest
+    priority: P0
+    definition: Explicit WDO report recommendation for structural fumigation (tenting).
+  wdo_section_1_present:
+    value_type: boolean
+    unit: null
+    category: wdo_pest
+    priority: P0
+    definition: Explicit WDO report indication of whether Section I findings exist (even if unquoted).
+  termite_section_1_cost:
+    value_type: number
+    unit: USD
+    category: wdo_pest
+    priority: P0
+    definition: Explicit Section I quoted total; exclude line items, actual payments, or combined I/II totals.
+  termite_section_2_cost:
+    value_type: number
+    unit: USD
+    category: wdo_pest
+    priority: P1
+    definition: Explicit Section II quoted total; keep distinct from Section I.
+  quoted_repair_total:
+    value_type: number
+    unit: USD
+    category: other
+    priority: P1
+    definition: Explicit standalone or total repair quote from a contractor/specialist report; set component_scope.
+
+  # --- HOA Financial Health & Ownership Costs ---
+  hoa_monthly_fee:
+    value_type: number
+    unit: USD/month
+    category: hoa
+    priority: P0
+    definition: Explicit recurring monthly HOA assessment; exclude special assessments.
+  hoa_special_assessment_active:
+    value_type: boolean
+    unit: null
+    category: hoa
+    priority: P1
+    definition: Explicit disclosure of active or pending HOA special assessment.
+  hoa_special_assessment_amount:
+    value_type: number
+    unit: USD
+    category: hoa
+    priority: P1
+    definition: Explicit HOA special assessment dollar amount; distinguish per-unit vs association-wide via component_scope.
+  hoa_reserve_balance:
+    value_type: number
+    unit: USD
+    category: hoa
+    priority: P0
+    definition: Explicit HOA reserve fund balance at the statement/study date.
+  hoa_reserve_funded_percent:
+    value_type: number
+    unit: percent
+    category: hoa
+    priority: P0
+    definition: Explicit HOA reserve percent-funded ratio from reserve study or Sec. 4525 summary.
+  hoa_total_units:
+    value_type: integer
+    unit: units
+    category: hoa
+    priority: P0
+    definition: Explicit total number of units/lots in the HOA.
+  hoa_litigation_pending:
+    value_type: boolean
+    unit: null
+    category: hoa
+    priority: P1
+    definition: Explicit HOA disclosure of active or pending litigation.
+
+  # --- Natural Hazard Risks (NHD) ---
+  hazard_flood_zone:
+    value_type: boolean
+    unit: null
+    category: natural_hazards
+    priority: P0
+    definition: Explicit NHD determination of whether property is in a FEMA Special Flood Hazard Area.
+  hazard_fire_vhfhsz:
+    value_type: boolean
+    unit: null
+    category: fire_wildfire
+    priority: P0
+    definition: Explicit NHD determination of whether property is in a Very High Fire Hazard Severity Zone or SRA.
+  hazard_seismic_fault_zone:
+    value_type: boolean
+    unit: null
+    category: seismic
+    priority: P0
+    definition: Explicit NHD determination of whether property is in an Alquist-Priolo Earthquake Fault Zone.
+  hazard_seismic_liquefaction:
+    value_type: boolean
+    unit: null
+    category: seismic
+    priority: P0
+    definition: Explicit NHD determination of whether property is in a Seismic Hazard Liquefaction Zone; omit if Not Mapped.
+  hazard_landslide:
+    value_type: boolean
+    unit: null
+    category: seismic
+    priority: P1
+    definition: Explicit NHD determination of whether property is in an Earthquake-Induced Landslide Zone; omit if Not Mapped.
+
+  # --- Seller-Disclosed Property History ---
+  seller_disclosed_water_intrusion:
+    value_type: boolean
+    unit: null
+    category: water_moisture
+    priority: P1
+    definition: Explicit seller TDS/SPQ response on awareness of past/present water intrusion or leaks (false = seller unaware, not physical absence).
+  seller_disclosed_unpermitted_work:
+    value_type: boolean
+    unit: null
+    category: permits_renovations
+    priority: P1
+    definition: Explicit seller TDS/SPQ response on awareness of unpermitted additions, alterations, or repairs.
+  seller_disclosed_insurance_claim:
+    value_type: boolean
+    unit: null
+    category: insurance
+    priority: P1
+    definition: Explicit seller or CLUE disclosure of property insurance claims in the reported lookback period.
+
+  # --- Material Ownership Restrictions & Encumbrances ---
+  hoa_rental_restriction:
+    value_type: enum
+    unit: null
+    category: hoa
+    priority: P1
+    definition: Explicit HOA restriction on leasing/rentals.
+    allowed_values:
+    - no_restriction_stated
+    - rental_cap
+    - owner_occupancy_period
+    - short_term_rental_ban_only
+    - rentals_prohibited
+    - other_restriction
+  solar_ownership_status:
+    value_type: enum
+    unit: null
+    category: solar
+    priority: P1
+    definition: Explicit ownership or financing status of an existing solar PV system; omit if no solar present.
+    allowed_values:
+    - owned_free_and_clear
+    - leased
+    - ppa
+    - financed_ucc_lien
+    - unknown
+  easement_or_encroachment_disclosed:
+    value_type: boolean
+    unit: null
+    category: easements
+    priority: P1
+    definition: Explicit disclosure of non-routine easement (e.g., shared driveway, private access/drainage) or boundary encroachment.

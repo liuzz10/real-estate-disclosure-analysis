@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hatch:disclosure:m1:evaluation-result:0.1",
+  "title": "Milestone 1 Extraction Evaluation Result Schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "evaluation_version",
+    "rubric_version",
+    "schema_version",
+    "ontology_version",
+    "skill_version",
+    "document_id_local",
+    "source_sha256",
+    "evaluation_mode",
+    "verification_tier",
+    "evaluator",
+    "evaluated_at",
+    "deterministic_checks",
+    "denominators",
+    "metrics",
+    "rubric_scores",
+    "error_counts",
+    "findings",
+    "overall_verdict"
+  ],
+  "properties": {
+    "evaluation_version": { "const": "0.1-draft" },
+    "rubric_version": { "type": "string", "minLength": 1 },
+    "schema_version": { "type": "string", "minLength": 1 },
+    "ontology_version": { "type": "string", "minLength": 1 },
+    "skill_version": { "type": "string", "minLength": 1 },
+    "document_id_local": { "type": "string", "minLength": 1 },
+    "source_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "evaluation_mode": { "enum": ["reference_based", "reference_free"] },
+    "verification_tier": { "enum": ["deterministic", "llm_judge", "human_verified"] },
+    "evaluator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "extractor_model", "reviewer_id"],
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "model": { "type": ["string", "null"], "minLength": 1 },
+        "extractor_model": { "type": ["string", "null"], "minLength": 1 },
+        "reviewer_id": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "evaluated_at": { "type": "string", "format": "date-time" },
+    "deterministic_checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["structural_status", "coverage_status", "error_count", "warning_count"],
+      "properties": {
+        "structural_status": { "enum": ["passed", "failed"] },
+        "coverage_status": { "enum": ["complete", "partial", "unreadable"] },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "warning_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "denominators": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audited_extracted_evidence",
+        "reference_evidence",
+        "extracted_p0_attributes",
+        "reference_p0_attributes",
+        "reference_p1_facts",
+        "extracted_attributes_total",
+        "pages_total",
+        "pages_reviewed"
+      ],
+      "properties": {
+        "audited_extracted_evidence": { "type": "integer", "minimum": 0 },
+        "reference_evidence": { "type": "integer", "minimum": 0 },
+        "extracted_p0_attributes": { "type": "integer", "minimum": 0 },
+        "reference_p0_attributes": { "type": "integer", "minimum": 0 },
+        "reference_p1_facts": { "type": "integer", "minimum": 0 },
+        "extracted_attributes_total": { "type": "integer", "minimum": 0 },
+        "pages_total": { "type": "integer", "minimum": 1 },
+        "pages_reviewed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_precision",
+        "evidence_recall",
+        "source_attribution_accuracy",
+        "p0_feature_precision",
+        "p0_feature_recall",
+        "p1_material_fact_coverage",
+        "normalization_accuracy",
+        "latency_seconds",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+        "cost_per_correct_p0_usd"
+      ],
+      "properties": {
+        "evidence_precision": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "evidence_recall": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "source_attribution_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "p0_feature_precision": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "p0_feature_recall": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "p1_material_fact_coverage": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "normalization_accuracy": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "latency_seconds": { "type": ["number", "null"], "minimum": 0 },
+        "input_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "output_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "cost_usd": { "type": ["number", "null"], "minimum": 0 },
+        "cost_per_correct_p0_usd": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "rubric_scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_grounding_and_fidelity",
+        "p0_feature_completeness",
+        "normalization_accuracy",
+        "p1_material_risk_preservation",
+        "token_efficiency_and_noise_filtering"
+      ],
+      "properties": {
+        "evidence_grounding_and_fidelity": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+        "p0_feature_completeness": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+        "normalization_accuracy": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+        "p1_material_risk_preservation": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+        "token_efficiency_and_noise_filtering": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 }
+      }
+    },
+    "error_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "critical_factual_errors",
+        "unsupported_claims",
+        "major_errors",
+        "minor_errors",
+        "ontology_gaps",
+        "source_unreadable_flags",
+        "evaluation_uncertainties"
+      ],
+      "properties": {
+        "critical_factual_errors": { "type": "integer", "minimum": 0 },
+        "unsupported_claims": { "type": "integer", "minimum": 0 },
+        "major_errors": { "type": "integer", "minimum": 0 },
+        "minor_errors": { "type": "integer", "minimum": 0 },
+        "ontology_gaps": { "type": "integer", "minimum": 0 },
+        "source_unreadable_flags": { "type": "integer", "minimum": 0 },
+        "evaluation_uncertainties": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "record_id", "page", "summary"],
+        "properties": {
+          "code": {
+            "enum": [
+              "E_HALLUCINATION",
+              "E_POLARITY_REVERSAL",
+              "E_EPISTEMIC_INFLATION",
+              "E_INFERRED_MISSING",
+              "E_WRONG_CITATION",
+              "E_OMISSION_P0",
+              "E_OMISSION_P1",
+              "E_NORMALIZATION_ERROR",
+              "E_DUPLICATION",
+              "E_LOW_VALUE_BLOAT",
+              "G_ONTOLOGY_GAP",
+              "S_SOURCE_UNREADABLE",
+              "U_EVAL_UNCERTAINTY"
+            ]
+          },
+          "severity": { "enum": ["critical", "major", "minor", "info"] },
+          "record_id": { "type": ["string", "null"], "minLength": 1 },
+          "page": { "type": ["integer", "null"], "minimum": 1 },
+          "summary": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "overall_verdict": { "enum": ["pass", "conditional_pass", "fail", "needs_human_review"] }
+  }
+}

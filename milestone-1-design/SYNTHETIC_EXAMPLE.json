@@ -1,0 +1,88 @@
+{
+  "schema_version": "mvp-0.1-draft",
+  "ontology_version": "0.1-draft",
+  "file_manifest": {
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "file_name": "synthetic.pdf",
+    "file_size_bytes": 100,
+    "page_count": 1,
+    "property_id": "synthetic-property",
+    "pdf_created_at": null,
+    "pdf_modified_at": null
+  },
+  "document_metadata": {
+    "document_id": "DOC-001",
+    "file_name": "synthetic.pdf",
+    "document_type": "home_inspection",
+    "title": "Synthetic Inspection",
+    "document_date": "2026-11-01",
+    "inspection_date": null,
+    "signature_date": null,
+    "source_organization": null,
+    "author": null,
+    "page_count": 1,
+    "property_specificity": "property_specific",
+    "ocr_required": false,
+    "document_quality": "good",
+    "completeness": "appears_complete",
+    "report_number": null
+  },
+  "evidence_records": [
+    {
+      "evidence_id": "EV-001",
+      "category": "roof_attic",
+      "subcategory": "roof_age",
+      "related_topics": [],
+      "location": [],
+      "component": [
+        "roof"
+      ],
+      "statement_type": "inspector_observation",
+      "normalized_fact": "Inspector reports approximate roof age of 22 years.",
+      "raw_source_text": "Approximate roof age: 22 years",
+      "reported_by": "inspector",
+      "claim_response": "stated",
+      "claim_certainty": "uncertain",
+      "statement_polarity": "describes",
+      "subject_existence": "not_addressed",
+      "source_classifications": [],
+      "item_number": null,
+      "inspection_status": "unknown",
+      "sources": [
+        {
+          "document_id": "DOC-001",
+          "file_name": "synthetic.pdf",
+          "page": 1,
+          "extraction_method": "text"
+        }
+      ],
+      "extraction_confidence": "high",
+      "source_text_kind": "verbatim_text"
+    }
+  ],
+  "normalized_attributes": [
+    {
+      "attribute_id": "AT-001",
+      "evidence_id": "EV-001",
+      "attribute_key": "roof_age",
+      "value_type": "number",
+      "value": 22,
+      "unit": "years",
+      "qualifier": "approximate",
+      "as_of_date": "2026-11-01",
+      "component_scope": "roof",
+      "location": []
+    }
+  ],
+  "extraction_metadata": {
+    "provider": "claude_code",
+    "skill_version": "draft",
+    "model_version": null,
+    "coverage_status": "complete",
+    "pages_reviewed": [
+      1
+    ],
+    "unreadable_pages": [],
+    "issues": []
+  }
+}

@@ -38,3 +38,18 @@ During ordinary development, local edits, tests, `git status`, `git diff`, and u
 
 ### Safety and scope
 Never force push, reset destructively, rewrite shared history, or discard user changes. Never commit credentials, `.env`, private disclosures, generated real evidence, or embeddings. Git synchronizes tracked code and project context only, not private local inputs, machine-specific configuration, database contents or AI chat history. Configure local environments separately; approved Supabase data is shared through the database, not Git. If the repository or remote has not been configured, report the blocker; do not create a repository or provision services without explicit authorization. If both machines work concurrently, coordinate branches explicitly.
+
+### Commit convention
+Use the format `TYPE(scope): concise description` with supported uppercase types:
+`FEAT`, `FIX`, `REFACTOR`, `DOCS`, `TEST`, `PERF`, `CHORE`, `STYLE`, `BUILD`, `CI`, `REVERT`.
+Use meaningful component scopes and concise descriptions, keep commits focused on logically related changes, and only perform Git operations when explicitly authorized by the user.
+
+## Disclosure Data Access
+
+During development:
+- Inspect filenames and metadata before reading PDF contents.
+- Use the smallest representative test sample.
+- Do not recursively read all disclosure PDFs.
+- Do not perform batch extraction without explicit user approval.
+- Reuse existing extraction results whenever valid and authorized.
+- Report the proposed processing scope before large-scale extraction.

@@ -1,0 +1,381 @@
+version: "0.3-draft"
+
+# Explicit stage-0 processing policy by priority/classification
+processing_policy:
+  core: extract
+  supplemental: metadata_only
+  ignored: skip
+  unknown: needs_review
+
+# Specific document types override general types when both match
+specificity_overrides:
+  hoa:
+    - hoa_budget
+    - hoa_reserve_study
+    - hoa_fee_disclosure
+    - hoa_litigation
+    - hoa_minutes
+    - hoa_insurance
+    - ccrs
+  pest_wdo:
+    - wdo_repair_authorization
+  repair_invoice:
+    - wdo_repair_authorization
+  preliminary_title:
+    - ccrs
+  home_inspection:
+    - roof_inspection
+    - foundation_inspection
+    - sewer_inspection
+    - plumbing_inspection
+    - electrical_inspection
+    - hvac_inspection
+
+# Supported document types (all keys map to schemas/disclosure.v0.1.schema.json document_type enum)
+# Filenames and PDF metadata are normalized (lowercase, '_'/'-' -> space, collapsed whitespace)
+# before regex matching.
+supported_types:
+  # --- CORE: Default extraction scope ---
+  home_inspection:
+    priority: core
+    description: General residential home inspection reports
+    patterns:
+      - "\\bhome inspections?\\b"
+      - "\\bgeneral inspections?\\b"
+      - "\\bproperty inspections?\\b"
+      - "\\bphysical inspections?\\b"
+      - "\\bharcot inspection\\b"
+  pest_wdo:
+    priority: core
+    description: Termite and Wood Destroying Organism (WDO) inspection reports
+    patterns:
+      - "\\bwdo\\b"
+      - "\\btermite\\b"
+      - "\\bpest (?:control|inspections?|reports?)\\b"
+      - "\\bwood destroying\\b"
+  tds:
+    priority: core
+    description: California Transfer Disclosure Statement (TDS)
+    patterns:
+      - "\\btds\\b"
+      - "transfer disclosure statement"
+  spq:
+    priority: core
+    description: Seller Property Questionnaire (SPQ)
+    patterns:
+      - "\\bspq\\b"
+      - "seller property questionnaire"
+      - "supplemental sellers? checklist"
+  esd:
+    priority: core
+    description: Exempt Seller Disclosure (ESD) and addenda
+    patterns:
+      - "\\besd\\b"
+      - "exempt seller disclosure"
+  avid:
+    priority: core
+    description: Agent Visual Inspection Disclosure (AVID)
+    patterns:
+      - "\\bavid\\b"
+      - "agent visual inspection"
+  nhd:
+    priority: core
+    description: Natural Hazard Disclosure (NHD) report and summary
+    patterns:
+      - "\\bnhds?\\b"
+      - "natural hazard disclosure"
+      - "\\b(?:jds|disclosure source|first american) hazard\\b"
+      - "\\bpideasynhd\\b"
+      - "\\bpidreport\\b"
+      - "disclosure source \\d+"
+      - "\\b(?:summary|report)\\b.*\\bjcp\\b"
+  preliminary_title:
+    priority: core
+    description: Preliminary Title Report
+    patterns:
+      - "preliminary (?:title|report)"
+      - "\\bprelim title\\b"
+      - "\\bpreliminary report\\b"
+      - "\\bprelim report\\b"
+      - "\\bprelim linked titlelook\\b"
+      - "\\btitle report\\b"
+      - "\\bprelim\\b(?! link #)"
+  hoa_budget:
+    priority: core
+    description: HOA operating budget and financial statements
+    patterns:
+      - "\\bhoa budget\\b"
+      - "association budget"
+      - "annual budget report"
+      - "budget packet"
+      - "financial statement review"
+  hoa_reserve_study:
+    priority: core
+    description: HOA reserve study
+    patterns:
+      - "reserve study"
+  hoa_fee_disclosure:
+    priority: core
+    description: HOA fee demand and special assessment disclosures
+    patterns:
+      - "required statement of fees"
+      - "\\bspecial assessment\\b"
+  hoa_litigation:
+    priority: core
+    description: HOA litigation disclosures
+    patterns:
+      - "\\bhoa litigation\\b"
+
+  # --- SUPPLEMENTAL: Metadata-only by default (downgraded HOA & supplemental property reports) ---
+  hoa:
+    priority: supplemental
+    description: General HOA governance, bylaws, articles, and operating rules (metadata_only by default)
+    patterns:
+      - "\\bhoa\\b"
+      - "homeowners association"
+      - "operating rules"
+      - "rental restrictions"
+      - "articles of incorporation"
+      - "\\barticles\\b"
+      - "\\bbylaws\\b"
+      - "california 4528 form"
+      - "rules & regulation"
+      - "approved parking rules"
+      - "\\bac rules\\b"
+      - "election rules"
+      - "parking and storage disclosure"
+      - "wooden balconies and stairs addendum"
+  hoa_minutes:
+    priority: supplemental
+    description: HOA board meeting minutes (metadata_only by default)
+    patterns:
+      - "\\bhoa minutes\\b"
+      - "board (?:meeting )?minutes"
+      - "minutes of regular board meetings"
+  ccrs:
+    priority: supplemental
+    description: Covenants, Conditions, and Restrictions (CC&Rs) (metadata_only by default)
+    patterns:
+      - "\\bccrs?\\b"
+      - "cc&rs?"
+      - "cc &rs?"
+      - "covenants conditions"
+  hoa_insurance:
+    priority: supplemental
+    description: HOA master insurance certificate/policy (metadata_only by default)
+    patterns:
+      - "\\bhoa insurance\\b"
+  wdo_repair_authorization:
+    priority: supplemental
+    description: WDO repair authorization, work order, completion, or clearance
+    patterns:
+      - "wdo (?:repair|work|clearance|authorization)"
+      - "termite (?:repair|work|clearance|completion|authorization)"
+  roof_inspection:
+    priority: supplemental
+    description: Property-specific roof inspection, reinspection, or certification
+    patterns:
+      - "\\broof (?:re ?inspection|inspection|report|cert(?:ification)?)\\b"
+  foundation_inspection:
+    priority: supplemental
+    description: Structural or foundation inspection report
+    patterns:
+      - "\\bfoundation (?:inspection|report)\\b"
+      - "\\bstructural (?:inspection|engineer|report)\\b"
+  sewer_inspection:
+    priority: supplemental
+    description: Sewer lateral / scope inspection report
+    patterns:
+      - "\\bsewer (?:inspection|scope|lateral|video|report)\\b"
+  plumbing_inspection:
+    priority: supplemental
+    description: Plumbing inspection report
+    patterns:
+      - "\\bplumbing (?:inspection|report)\\b"
+  electrical_inspection:
+    priority: supplemental
+    description: Electrical inspection report
+    patterns:
+      - "\\belectrical (?:inspection|report)\\b"
+  hvac_inspection:
+    priority: supplemental
+    description: HVAC / furnace / radiant heat inspection report
+    patterns:
+      - "\\bhvac (?:inspection|report)\\b"
+      - "\\bfurnace (?:inspection|report)\\b"
+      - "\\bradiant heat(?:ing)? (?:inspection|reinspection|report)\\b"
+  solar:
+    priority: supplemental
+    description: Solar system lease, loan, UCC, warranty, purchase, or activation records
+    patterns:
+      - "\\bsolar (?:lease|loan|agreement|ucc|inspection|disclosure|purchase)\\b"
+      - "\\bsunpower warranty\\b"
+  permit:
+    priority: supplemental
+    description: Building permit history or finaled permit records
+    patterns:
+      - "\\bpermit (?:history|record|final|summary)\\b"
+      - "\\bbuilding permits?\\b"
+      - "\\bpermits\\b"
+  repair_invoice:
+    priority: supplemental
+    description: Repair invoice, receipt, upgrade list, or work completion record
+    patterns:
+      - "\\brepair (?:invoice|receipt|completion)\\b"
+      - "\\bwork completed\\b"
+      - "\\bwork completion\\b"
+      - "\\broof repair\\b"
+      - "\\bpaid invoice\\b"
+      - "\\brepairs & upgrades\\b"
+      - "\\blist of upgrades\\b"
+      - "\\bupgrade list\\b"
+      - "\\brepair and update addendum\\b"
+      - "\\bmaintenance expense tracking\\b"
+      - "\\bhomeguard completed job\\b"
+      - "\\bradiant heating repair\\b"
+  contractor_report:
+    priority: supplemental
+    description: Contractor evaluation, bid, reinspection, or specialist report
+    patterns:
+      - "\\bcontractor (?:report|estimate|bid|proposal)\\b"
+      - "\\brepair estimate\\b"
+      - "\\bpool inspection report\\b"
+      - "\\bproperty reinspection\\b"
+  seller_amendment:
+    priority: supplemental
+    description: Seller disclosure amendment or supplemental statement
+    patterns:
+      - "seller amendment"
+      - "disclosure amendment"
+  insurance:
+    priority: supplemental
+    description: Property-specific insurance quote or policy declaration
+    patterns:
+      - "\\b(?:homeowners?|hazard|fire) insurance (?:quote|policy|declaration)\\b"
+  insurance_claim:
+    priority: supplemental
+    description: CLUE report or property insurance claim history
+    patterns:
+      - "\\bclue report\\b"
+      - "insurance claim"
+  property_detail:
+    priority: supplemental
+    description: Property profile / parcel detail record
+    patterns:
+      - "property details?"
+      - "\\bpropertydetails\\b"
+      - "property profile"
+      - "parcel profile"
+      - "property information"
+      - "(?:supplemental )?property report"
+      - "\\brealist report\\b"
+      - "\\bprofiledownload\\b"
+
+# --- IGNORED: Preserve file_manifest and classification status only; skip extraction ---
+ignored_types:
+  local_state_advisory:
+    description: Generic state/local statutory advisories, booklets, and standalone Lead-Based Paint docs (D19)
+    patterns:
+      - "\\bsbsa\\b"
+      - "statewide buyer (?:and )?seller advisory"
+      - "market conditions(?: advisory)?"
+      - "\\bmca\\b"
+      - "wire fraud(?: and electronic funds transfer)? advisory"
+      - "fair housing(?: and(?: discrimination)? advisory)?"
+      - "\\bfhda\\b"
+      - "california consumer privacy act"
+      - "\\bccpa\\b"
+      - "square foot(?:age)? and lot size"
+      - "\\bsfls\\b"
+      - "\\bsf and lot size\\b"
+      - "\\bsqft\\b"
+      - "water conserving plum"
+      - "\\bwcmd\\b"
+      - "wildfire(?: disaster)? advisory"
+      - "\\bwfda\\b"
+      - "megans law"
+      - "disclosure information advisory"
+      - "\\bdia\\b"
+      - "trust advisory"
+      - "\\bta\\b"
+      - "seller'?s? advisory"
+      - "\\bfirpta"
+      - "\\bhome hardening\\b"
+      - "fire hardening(?: and defensible)? advisory"
+      - "earthquake (?:safety|hazards|risk)"
+      - "lead based paint"
+      - "\\blpd\\b"
+      - "protect your family from lead"
+      - "water heater(?: and smoke detector)? statement of compliance"
+      - "\\bwhsd\\b"
+      - "(?:alameda|santa clara|san mateo) count"
+      - "bay area air quality"
+      - "city of san jose tree"
+      - "california water restrictions"
+      - "non contingent offer advisory"
+      - "use of non standard forms advisory"
+      - "completing documents electronically"
+      - "public transportation and school district advisory"
+      - "buyer homeowner s insurance advisory"
+      - "buyers homeowners' association advisory"
+      - "environmental hazards"
+      - "combined hazard book"
+      - "homeowners guide"
+      - "mold disclosure"
+      - "kw buyer mold"
+      - "fireplace disclosures"
+      - "home energy rating"
+      - "solar advisory sbs"
+      - "(?:mold|radon|lead|earthquake|environmental) (?:booklet|guide|pamphlet)"
+  transaction_document:
+    description: Routine transaction, agency, escrow, receipt, map, and signature forms
+    patterns:
+      - "\\bdual agency\\b"
+      - "agency disclosure"
+      - "\\bagency la\\b"
+      - "representative capacity"
+      - "\\brcsd\\b"
+      - "additional agent acknowledg"
+      - "\\baaa\\b"
+      - "possible representation"
+      - "\\bprbs\\b"
+      - "\\bbca\\b"
+      - "buyer investigation waiver"
+      - "\\bbiw\\b"
+      - "buyers? investigation elections"
+      - "\\bbie\\b"
+      - "affiliated business"
+      - "privacy notice"
+      - "wire instructions"
+      - "wire transfer"
+      - "acknowledgment of receipt"
+      - "coe acknowledgement"
+      - "receipt for reports"
+      - "booklet(?:s)? receipt"
+      - "receipt for links to booklets"
+      - "\\bcoversheet\\b"
+      - "\\bcover (?:sheet|page|pages|letter)\\b"
+      - "signature(?:s|pages)?\\b"
+      - "consolidatedsignature"
+      - "\\bsign pg\\b"
+      - "\\binvoice\\b.*\\bjcp\\b"
+      - "offer instructions"
+      - "listing prep"
+      - "checklist of items included"
+      - "\\bas is addendum\\b"
+      - "\\bnotice of spt bill\\b"
+      - "\\b(?:plot|parcel|color) map\\b"
+  mls:
+    description: Marketing flyers or MLS listing brochures
+    patterns:
+      - "\\bmls\\b"
+      - "\\bmarketing flyer\\b"
+      - "\\blisting brochure\\b"
+
+# Patterns indicating a potential multi-document bundle when no single specific type matches
+bundle_review_patterns:
+  - "\\bbundle\\b"
+  - "\\bcombined\\b"
+  - "disclosure (?:package|packet|pack)"
+  - "all reports"
+  - "complete disclosures"

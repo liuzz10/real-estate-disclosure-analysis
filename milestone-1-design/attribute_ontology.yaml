@@ -1,0 +1,80 @@
+version: 0.1-draft
+policy: Map only explicitly supported evidence; unmapped facts remain evidence. Unknown
+  values produce no attribute. Each key requires independent review before aggregation.
+attributes:
+  roof_age:
+    value_type: number
+    unit: years
+    category: roof_attic
+    definition: Explicit age at report/observation date; no inferred age.
+  roof_material:
+    value_type: enum
+    unit: null
+    category: roof_attic
+    definition: Explicit roof covering material; unknown mapping omitted.
+    allowed_values:
+    - composition_shingle
+    - tile
+    - metal
+    - wood_shake
+    - slate
+    - built_up
+    - membrane
+    - concrete_tile
+    - clay_tile
+  roof_installation_year:
+    value_type: integer
+    unit: year
+    category: roof_attic
+    definition: Explicit installation or full replacement year; not partial repair.
+  hvac_installation_year:
+    value_type: integer
+    unit: year
+    category: hvac
+    definition: Explicit installation year of named equipment; do not merge units.
+  electrical_panel_amperage:
+    value_type: number
+    unit: amp
+    category: electrical
+    definition: Explicit main panel rating; subpanel excluded.
+  termite_section_1_cost:
+    value_type: number
+    unit: USD
+    category: wdo_pest
+    definition: Explicit Section I quoted total; no line items, actual payments or
+      combined I/II totals.
+  hoa_monthly_fee:
+    value_type: number
+    unit: USD/month
+    category: hoa
+    definition: Explicit recurring monthly assessment; not special assessment.
+  year_built:
+    value_type: integer
+    unit: year
+    category: property_identity
+    definition: Explicit stated construction year.
+  living_area:
+    value_type: number
+    unit: sqft
+    category: property_identity
+    definition: Explicit living area in square feet; no lot area.
+  postal_code:
+    value_type: text
+    unit: null
+    category: property_identity
+    definition: Explicit ZIP, five digits; strip +4 only.
+  county:
+    value_type: text
+    unit: null
+    category: property_identity
+    definition: Explicit county; strip County suffix; never infer.
+  property_address:
+    value_type: text
+    unit: null
+    category: property_identity
+    definition: Explicit address; not folder name.
+  apn:
+    value_type: text
+    unit: null
+    category: property_identity
+    definition: Explicit parcel number; preserve leading zeroes.

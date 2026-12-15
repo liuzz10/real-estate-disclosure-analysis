@@ -1,6 +1,7 @@
 # Private disclosure data
 data/incoming/
 data/extracted/
+data/evaluation/
 data/temp/
 *.pdf
 disclosures/
@@ -17,6 +18,7 @@ property_analysis_report.html
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 
 # OS / backup
 .DS_Store

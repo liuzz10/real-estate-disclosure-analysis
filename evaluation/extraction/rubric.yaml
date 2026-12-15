@@ -1,0 +1,88 @@
+rubric_version: "0.1-draft"
+milestone: "M1"
+strategy_alignment: "D20 (comparable property intelligence per token)"
+
+evaluation_modes:
+  - reference_based
+  - reference_free
+
+verification_tiers:
+  - deterministic
+  - llm_judge
+  - human_verified
+
+acceptance_gates:
+  schema_compliance_rate: 1.00
+  source_attribution_accuracy: 1.00
+  evidence_precision: 0.95
+  evidence_recall: 0.95
+  p0_feature_precision: 0.95
+  p0_feature_recall: 0.95
+  normalization_accuracy: 0.95
+  critical_factual_errors_max: 0
+  unsupported_claims_max: 0
+
+error_taxonomy:
+  extraction_errors:
+    - code: E_HALLUCINATION
+      severity: critical
+      description: Fact, number, or attribute not supported by the source document.
+    - code: E_POLARITY_REVERSAL
+      severity: critical
+      description: Affirmation vs negation inverted (e.g., seller 'no' or unchecked box turned into positive finding or vice versa).
+    - code: E_EPISTEMIC_INFLATION
+      severity: critical
+      description: Seller lack of awareness turned into confirmed absence, recommendation into completed repair, quote into paid invoice, or inaccessible into inspected.
+    - code: E_INFERRED_MISSING
+      severity: critical
+      description: Missing/unmentioned attribute defaulted to false/0 or computed without explicit source support.
+    - code: E_WRONG_CITATION
+      severity: major
+      description: Cited page number, document_id, or extraction_method does not match source location.
+    - code: E_OMISSION_P0
+      severity: major
+      description: Explicitly stated P0 comparable feature missed.
+    - code: E_OMISSION_P1
+      severity: minor
+      description: Material P1 property-specific risk or secondary feature missed.
+    - code: E_NORMALIZATION_ERROR
+      severity: major
+      description: Wrong attribute_key, value, unit, qualifier, as_of_date, or component_scope.
+    - code: E_DUPLICATION
+      severity: minor
+      description: Redundant duplicate evidence or attribute records inflating counts.
+    - code: E_LOW_VALUE_BLOAT
+      severity: minor
+      description: P2 generic boilerplate or administrative trivia extracted instead of filtered.
+  non_extraction_issues:
+    - code: G_ONTOLOGY_GAP
+      severity: info
+      description: Material property-specific fact has no matching key in attribute_ontology.yaml (not an extractor fault if preserved in evidence_records).
+    - code: S_SOURCE_UNREADABLE
+      severity: info
+      description: Damaged scan, blurred handwriting, or missing page prevents reliable reading.
+    - code: U_EVAL_UNCERTAINTY
+      severity: info
+      description: Judge or annotator cannot determine truth unambiguously without further context.
+
+judge_dimensions:
+  evidence_grounding_and_fidelity:
+    weight: 0.25
+    scale: "1-5"
+    description: Every evidence_record is faithfully grounded in the cited page, preserving polarity, uncertainty, attribution, and scope.
+  p0_feature_completeness:
+    weight: 0.25
+    scale: "1-5"
+    description: All explicitly stated P0 comparable features are captured in both evidence_records and normalized_attributes.
+  normalization_accuracy:
+    weight: 0.20
+    scale: "1-5"
+    description: Attribute keys, values, units, qualifiers, and as_of_dates strictly match source evidence and ontology rules.
+  p1_material_risk_preservation:
+    weight: 0.15
+    scale: "1-5"
+    description: Material property-specific risks, defects, restrictions, and inspection limits are preserved even when outside the ontology.
+  token_efficiency_and_noise_filtering:
+    weight: 0.15
+    scale: "1-5"
+    description: P2 boilerplate, duplicate assertions, and administrative filler are excluded without sacrificing material facts.
